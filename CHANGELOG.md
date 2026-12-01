@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 — 2026-12-01
+
+- **Index splitting** (found in real use: a 36-page wiki filled the 3KB index budget). `wiki-tool.py index split <section>` moves a section's lines into `<section>/_index.md` and leaves a pointer line; `new` registers pages there; `check` counts pages listed in section indexes, gives each section index its own budget, and — when the root index is over budget — names the largest sections to split.
+- Docs: SKILL.md (query reads the root index, then the section index it needs), `references/operations.md`, user-guide name table.
+- Existing wikis keep working unchanged; splitting is opt-in. Agents on older versions report split pages as unlisted — update every machine before splitting a shared wiki.
+
 ## 0.1.2 — 2026-12-01
 
 - README (English / 简体中文): a one-sentence install for non-technical users ("send this to your AI"); a section on the two parts of a wiki — records and knowledge — and how knowledge differs from a skill.

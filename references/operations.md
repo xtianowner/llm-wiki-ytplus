@@ -32,6 +32,12 @@ contested: true             # knowledge pages with an open dispute only
   values (next hearing, renewal date, status) may ride along for scanning, as the gist allows —
   but the page is the source: change both in the same edit, and confirm from the page before
   telling the user a value they will act on.
+- **Splitting the index.** When `index.md` passes its budget, `check` names the largest sections.
+  `wiki-tool.py index split <section>` moves that section's lines into `<section>/_index.md` and
+  leaves one pointer line; `new` then registers pages there. Querying becomes: root index → the one
+  section index you need → the page. Split the fastest-growing sections first (source notes from
+  daily recordings, a big record category). A section index has the same budget; past it, split the
+  category into subfolders or add a search tool (qmd, a small script) as the gist suggests.
 - `log.md`: append only, `## [YYYY-MM-DD] action | title` + one or two lines; actions are
   `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`. Read it with
   `grep "^## \[" log.md | tail`, never whole.

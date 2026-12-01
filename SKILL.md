@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
-version: 0.1.2
+version: 0.1.3
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,7 +24,7 @@ No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 
 | Task | Read | Not |
 |---|---|---|
-| Answer a question | `index.md` to locate → the pages (facts come from pages) | SCHEMA, log |
+| Answer a question | `index.md` (→ a section's `_index.md` if it points to one) → the pages | SCHEMA, log |
 | Record / update / ingest | + `SCHEMA.md`, the category `_template.md`, `references/operations.md` | log in full |
 | Lint | `wiki-tool.py check`, then `operations.md` § Lint | — |
 | History | `grep "^## \[" log.md \| tail` | the whole log |
@@ -49,7 +49,7 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 
 1. Git wiki with a remote: `git pull` first. Re-read the page right before editing; afterwards
    check others' newer values survived.
-2. Bump `updated`; new page → index line (`new` does it); if the index line repeats a value you
+2. Bump `updated`; new page → index line (`new` does it; `check` says when to `index split`); if the index line repeats a value you
    changed (a date, a status), fix it in the same edit; `log.md` line.
 3. `check` passes; commit and push if git.
 4. Reply with where it went, user-facing name + path:

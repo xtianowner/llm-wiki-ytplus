@@ -11,6 +11,7 @@ SCHEMA.md, else ~/wiki.
     wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S]
     wiki-tool.py check [--leak-only] [--strict]
     wiki-tool.py inbox [--notify]
+    wiki-tool.py index split <section>          # move a long index section into <section>/_index.md
     wiki-tool.py hook install [--bare REPO] [--force]
 
 Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
@@ -27,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.2"
+TOOL_VERSION = "0.1.3"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -219,6 +220,29 @@ def is_template(p: Path) -> bool:
     return p.name.startswith("_template")
 
 
+SECTION_INDEX = "_index.md"  # a section's full list after `index split`; lives in that section's folder
+
+
+def is_index(p: Path) -> bool:
+    return p.name == SECTION_INDEX
+
+
+def section_indexes(wiki: Path) -> list:
+    return sorted(p for d in PAGE_DIRS for p in all_md(wiki, d) if is_index(p))
+
+
+def index_sections(text: str) -> list:
+    """[(heading line no., section key, item line count, bytes)] for `## … <!-- section: X -->` blocks."""
+    lines, out = text.splitlines(), []
+    for i, l in enumerate(lines):
+        m = re.search(r"<!-- section: ([^>]+?) -->", l) if l.startswith("## ") else None
+        if m:
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+            items = [x for x in lines[i + 1:end] if x.startswith("- ")]
+            out.append((i, m.group(1).strip(), len(items), sum(len(x.encode()) + 1 for x in items)))
+    return out
+
+
 def all_md(wiki: Path, sub: str):
     d = wiki / sub
     if not d.is_dir():
@@ -276,7 +300,7 @@ def cmd_check(wiki: Path, args) -> int:
         for label, prefix in scan_text(p.read_text(encoding="utf-8", errors="replace"), s["leak_patterns"]):
             add("error", "LEAK", f"{r} looks like {label}: {prefix}…")
 
-    pages = [p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p)]
+    pages = [p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p) and not is_index(p)]
     templates = [p for d in PAGE_DIRS for p in all_md(wiki, d) if is_template(p)]
     stems = {p.stem for p in pages + templates} | {Path(n).stem for n in ROOT_DOCS if (wiki / n).exists()}
     subs = subtypes(wiki)
@@ -323,7 +347,10 @@ def cmd_check(wiki: Path, args) -> int:
             add("warn", "size", f"{rel(p)} has {n} lines (> {s['page_max_lines']}); split it, keep an entry on this page")
 
     # --- links, index, orphans
-    index_text = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
+    root_index = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
+    subs_idx = section_indexes(wiki)
+    # a page counts as listed when it appears in the root index or in any section index
+    index_text = "\n".join([root_index] + [p.read_text(encoding="utf-8", errors="replace") for p in subs_idx])
     index_links = set(wikilinks(index_text))
     inbound = {p.stem: 0 for p in pages}
     for p in pages:
@@ -357,7 +384,15 @@ def cmd_check(wiki: Path, args) -> int:
     size = lambda n: (wiki / n).stat().st_size if (wiki / n).exists() else 0
     q, m = size("index.md"), size("index.md") + size("SCHEMA.md")
     if q > s["index_budget_kb"] * 1024:
-        add("warn", "budget", f"index.md {q / 1024:.1f}KB (> {s['index_budget_kb']}KB); split sections or add search")
+        big = sorted((sec for sec in index_sections(root_index) if sec[2]), key=lambda sec: -sec[3])[:3]
+        hint = ", ".join(f"{key} ({n} lines, {b / 1024:.1f}KB)" for _, key, n, b in big)
+        add("warn", "budget", f"index.md {q / 1024:.1f}KB (> {s['index_budget_kb']}KB); largest sections: {hint}. "
+                              f"Split one with `wiki-tool.py index split <section>`")
+    for p in subs_idx:
+        b = p.stat().st_size
+        if b > s["index_budget_kb"] * 1024:
+            add("warn", "budget", f"{rel(p)} {b / 1024:.1f}KB (> {s['index_budget_kb']}KB); "
+                                  "split this section by subfolder or add a search tool")
     if m > s["edit_budget_kb"] * 1024:
         add("warn", "budget", f"SCHEMA.md + index.md {m / 1024:.1f}KB (> {s['edit_budget_kb']}KB)")
     if not (wiki / "SCHEMA.md").exists():
@@ -393,7 +428,20 @@ def cmd_check(wiki: Path, args) -> int:
 # ---------------------------------------------------------------------------
 # new
 
+def _insert_sorted(lines: list, start: int, end: int, line: str) -> None:
+    items = [j for j in range(start, end) if lines[j].startswith("- ")]
+    pos = next((j for j in items if lines[j].lower() > line.lower()), (items[-1] + 1) if items else start)
+    lines.insert(pos, line)
+
+
 def _index_insert(wiki: Path, section: str, line: str) -> None:
+    sub = wiki / section / SECTION_INDEX
+    if sub.exists():  # the section was split: its lines live in the section index
+        lines = sub.read_text(encoding="utf-8").splitlines()
+        first = next((i for i, l in enumerate(lines) if l.startswith("- ")), len(lines))
+        _insert_sorted(lines, first, len(lines), line)
+        sub.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+        return
     path = wiki / "index.md"
     text = path.read_text(encoding="utf-8") if path.exists() else "# Index\n"
     lines = text.splitlines()
@@ -405,10 +453,48 @@ def _index_insert(wiki: Path, section: str, line: str) -> None:
         lines += ["", f"## {section} <!-- section: {section} -->", line]
     else:
         end = next((j for j in range(head + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
-        items = [j for j in range(head + 1, end) if lines[j].startswith("- ")]
-        pos = next((j for j in items if lines[j].lower() > line.lower()), (items[-1] + 1) if items else head + 1)
-        lines.insert(pos, line)
+        _insert_sorted(lines, head + 1, end, line)
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def cmd_index(wiki: Path, args) -> int:
+    """`index split <section>`: move a section's lines from index.md into <section>/_index.md and leave
+    one pointer line behind. Querying then reads index.md, then only the section index it needs."""
+    s = load_settings(wiki)
+    path = wiki / "index.md"
+    text = path.read_text(encoding="utf-8")
+    secs = {key: (i, n) for i, key, n, _ in index_sections(text)}
+    key = args.section.strip().strip("/")
+    if key not in secs:
+        print(f"no section {key!r} in index.md; sections: {', '.join(secs) or 'none'}", file=sys.stderr)
+        return 1
+    folder, sub = wiki / key, wiki / key / SECTION_INDEX
+    if not folder.is_dir():
+        print(f"{key}/ is not a folder in this wiki", file=sys.stderr)
+        return 1
+    if sub.exists():
+        print(f"{key} is already split into {key}/{SECTION_INDEX}", file=sys.stderr)
+        return 1
+    lines = text.splitlines()
+    head = secs[key][0]
+    end = next((j for j in range(head + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+    items = [l for l in lines[head + 1:end] if l.startswith("- ")]
+    if not items:
+        print(f"section {key} has no lines to move", file=sys.stderr)
+        return 1
+    label = re.sub(r"<!--.*?-->", "", lines[head][3:]).strip()
+    zh = str(s["language"]).startswith("zh")
+    intro = (f"「{label}」的完整列表，从根目录 index.md 指过来。每页一行：[[名字]] — 一句话。" if zh
+             else f"Full list for “{label}”, linked from the root index.md. One line per page: [[name]] — one sentence.")
+    sub.write_text(f"# {label}\n\n> {intro}\n\n" + "\n".join(items) + "\n", encoding="utf-8")
+    pointer = (f"- 完整列表见 [{key}/{SECTION_INDEX}]({key}/{SECTION_INDEX})" if zh
+               else f"- Full list: [{key}/{SECTION_INDEX}]({key}/{SECTION_INDEX})")
+    kept = [l for l in lines[head + 1:end] if not l.startswith("- ")]
+    lines = lines[:head + 1] + [pointer] + [l for l in kept if l.strip()] + [""] + lines[end:]
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    _log(wiki, "update", f"index split {key}", [f"{len(items)} line(s) moved to {key}/{SECTION_INDEX}"])
+    print(f"moved {len(items)} line(s) to {key}/{SECTION_INDEX}; index.md is now {path.stat().st_size / 1024:.1f}KB")
+    return 0
 
 
 def _log(wiki: Path, action: str, title: str, details=()) -> None:
@@ -724,6 +810,11 @@ def main() -> int:
     p = sub.add_parser("inbox", help="unreviewed changes in the manuscript inbox")
     p.add_argument("--notify", action="store_true", help="print a task message only when there are changes")
     p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser("index", help="index maintenance")
+    p.add_argument("action", choices=["split"])
+    p.add_argument("section", help="section key from index.md, e.g. entities/hosts or concepts")
+    p.set_defaults(func=cmd_index)
 
     p = sub.add_parser("hook", help="git hooks")
     p.add_argument("action", choices=["install"])

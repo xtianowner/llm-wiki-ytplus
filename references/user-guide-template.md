@@ -14,6 +14,7 @@ agents). When talking to the user, always use these names with the path in paren
 |---|---|---|---|
 | `SCHEMA.md` | 本库规则 | Rules | how this wiki records things |
 | `index.md` | 目录 | Index | one line per page; start here |
+| `<folder>/_index.md` | 分目录 | Section index | a long section's full list, linked from the index |
 | `log.md` | 日志 | Log | what changed and when |
 | `entities/` | 档案 | Records | one real, specific thing per page, with its current state |
 | `entities/<folder>/` | 档案类别 | Record category | a kind of record the user asked to track, with fixed fields |

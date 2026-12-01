@@ -239,6 +239,42 @@ class WikiToolTest(unittest.TestCase):
         rc_strict, _ = run(self.wiki, "check", "--strict")
         self.assertEqual(rc_strict, 1)
 
+    def test_index_split(self):
+        for name in ("alpha", "beta", "gamma"):
+            run(self.wiki, "new", "concept", name)
+        rc, out = run(self.wiki, "index", "split", "concepts")
+        self.assertEqual(rc, 0, out)
+        root = (self.wiki / "index.md").read_text(encoding="utf-8")
+        sub = (self.wiki / "concepts" / "_index.md").read_text(encoding="utf-8")
+        self.assertNotIn("[[alpha]]", root)
+        self.assertIn("[concepts/_index.md](concepts/_index.md)", root)
+        self.assertIn("- [[alpha]]", sub)
+        self.assertIn("index split concepts", (self.wiki / "log.md").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)                          # pages in the section index count as listed
+        self.assertNotIn("_index", out)                       # not treated as a page or an orphan
+        rc, out = run(self.wiki, "new", "concept", "delta")   # new pages land in the section index
+        self.assertEqual(rc, 0, out)
+        sub = (self.wiki / "concepts" / "_index.md").read_text(encoding="utf-8")
+        self.assertLess(sub.index("[[beta]]"), sub.index("[[delta]]"))
+        self.assertNotIn("[[delta]]", (self.wiki / "index.md").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "index", "split", "concepts")
+        self.assertEqual(rc, 1)
+        self.assertIn("already split", out)
+        rc, out = run(self.wiki, "index", "split", "nope")
+        self.assertEqual(rc, 1)
+
+    def test_budget_hint_names_largest_section(self):
+        for i in range(40):
+            run(self.wiki, "new", "concept", f"long-page-{i:02d}", "--summary", "x" * 60)
+        rc, out = run(self.wiki, "check")
+        self.assertIn("largest sections: concepts", out)
+        self.assertIn("index split", out)
+        run(self.wiki, "index", "split", "concepts")
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("[budget] index.md", out)            # root is back under budget
+        self.assertIn("[budget] concepts/_index.md", out)     # a section index has its own budget
+
     def test_category_without_template_and_budget(self):
         (self.wiki / "entities" / "email").mkdir()
         (self.wiki / "index.md").write_text((self.wiki / "index.md").read_text(encoding="utf-8") + "x" * 4000,
