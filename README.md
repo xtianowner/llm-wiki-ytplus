@@ -34,7 +34,11 @@ So every new task began with re-explaining the same things. This skill adds reco
 
 ## Quick start
 
-Python 3.8+, standard library only.
+**Rather not type commands?** Send this to your AI (Claude Code, Codex, …) and it installs everything and starts your wiki:
+
+> Read https://github.com/xtianowner/llm-wiki-ytplus, install this skill, then help me start a wiki.
+
+To install yourself: Python 3.8+, standard library only.
 
 ```bash
 git clone https://github.com/xtianowner/llm-wiki-ytplus.git
@@ -44,6 +48,17 @@ cd llm-wiki-ytplus && python3 install.py      # into every Claude Code / Codex /
 Then tell your agent "**start a wiki**". It asks a few questions — which kinds of things to track ("VPS, email accounts, phone numbers"), what is sensitive, whether several machines share it — and writes the rules, field templates and a user guide, then builds a first real page with you.
 
 More options: `python3 install.py --help` (pick tools, add the example pack, rename). Or `npx skills add xtianowner/llm-wiki-ytplus -g -a claude-code -a codex` (installs the whole repository, ~260KB).
+
+## Two parts only: records and knowledge
+
+| Part | Holds | Rule of thumb |
+|---|---|---|
+| **Records** | specific things: projects, servers, domains, accounts, phone numbers, clients… | if you can say "this one", it is a record |
+| **Knowledge** | how things work, how to do things, lessons, rules | if it explains "why" or "how", it is knowledge |
+
+Records are grouped into the categories you name ("projects", "servers"); "which server does this project use" is a link between two records. The index, log and originals are kept by the AI; you never need to touch them.
+
+**Knowledge vs. a skill?** Knowledge lives in **your wiki**: your facts and experience ("labour arbitration expires after one year"), looked up when needed. A skill lives in **your AI tool**: a method for doing a kind of task (llm-wiki-ytplus itself is a skill). Rule of thumb: what the AI should **remember** goes into knowledge; what it should **do the same way every time** becomes a skill.
 
 ## What it looks like
 

@@ -30,10 +30,16 @@ agents). When talking to the user, always use these names with the path in paren
 
 ### 1. What is in your wiki
 
-The table above, only the parts this wiki has, examples replaced by the user's own things
-("Records › VPS: hk01, jp02 …"). Explain the difference that confuses people most: a record is
-one specific thing ("the server hk01"); knowledge is how something works ("how to debug a blocked
-VPS").
+Lead with the two parts the user works with — **records** (one specific thing per page: a project,
+a server, a client) and **knowledge** (how things work, how to do things) — and how records link
+("project X uses server Y"). Then the table above, only the parts this wiki has, examples replaced
+by the user's own things ("Records › VPS: hk01, jp02 …"); say the index, log and originals are
+kept by the AI.
+
+Answer the question users ask next — *knowledge vs. a skill*: knowledge lives in their wiki (their
+facts and experience, looked up when needed); a skill lives in their AI tool (a method for doing a
+kind of task; this wiki's maintainer is itself a skill). What the AI should remember → knowledge;
+what it should do the same way every time → a skill.
 
 ### 2. What you say, and where it goes
 

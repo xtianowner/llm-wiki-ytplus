@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-01
+
+- README (English / 简体中文): a one-sentence install for non-technical users ("send this to your AI"); a section on the two parts of a wiki — records and knowledge — and how knowledge differs from a skill.
+- User-guide template: every generated guide now opens with records vs. knowledge and knowledge vs. skill; the sample guide in `examples/personal-it` follows it.
+- No behaviour change for existing wikis.
+
 ## 0.1.1 — 2026-12-01
 
 - README rewritten (English / 简体中文): centred header, badges, symmetric language switch, half the length.
