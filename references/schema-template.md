@@ -2,7 +2,8 @@
 
 `SCHEMA.md` holds **this wiki's own conventions** — what it records and how. It never repeats the
 skill's general procedures (those live in the skill, so upgrading the skill never overwrites the
-user's conventions). Target size: under 3KB.
+user's conventions). Target size: well under 200 lines (Anthropic's guidance for files an agent
+loads every time); most wikis need 40–80.
 
 `wiki-tool.py init` writes the settings frontmatter and copies the block between the markers
 below. Fill every `<…>` from the init interview, in the user's language. Delete sections that do
@@ -16,7 +17,8 @@ not apply rather than leaving them empty.
 | `requires_skill` | tool version at init | an agent with an older skill reads but does not write |
 | `language` | `en` | language for headings, the user guide and replies |
 | `inbox_dir` | empty | manuscript inbox folder; empty = off (see `inbox.md`) |
-| `index_budget_kb` / `edit_budget_kb` | 3 / 6 | entry budgets checked by `check` |
+| `index_max_entries` / `section_max_entries` | 200 / 50 | index limits checked by `check` (Hermes `llm-wiki` practice) |
+| `schema_max_lines` | 200 | SCHEMA.md limit (Anthropic: always-loaded files under ~200 lines) |
 | `max_subtypes` | 8 | entity categories above this trigger a warning |
 | `contested_days` | 30 | contested knowledge pages older than this are listed |
 | `verified_stale_days` | 90 | `@verified` dates older than this are listed |

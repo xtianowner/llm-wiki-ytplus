@@ -11,7 +11,7 @@ SCHEMA.md, else ~/wiki.
     wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S]
     wiki-tool.py check [--leak-only] [--strict]
     wiki-tool.py inbox [--notify]
-    wiki-tool.py index split <section>          # move a long index section into <section>/_index.md
+    wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
 
 Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.3"
+TOOL_VERSION = "0.1.4"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -46,8 +46,9 @@ DEFAULTS = {
     "managed_by": PRODUCT,
     "requires_skill": "0.0.0",
     "language": "en",
-    "index_budget_kb": 3,
-    "edit_budget_kb": 6,
+    "index_max_entries": 200,    # Hermes llm-wiki: past 200 entries, split the index
+    "section_max_entries": 50,   # Hermes llm-wiki: past 50 entries, split the section
+    "schema_max_lines": 200,     # Anthropic: always-loaded instruction files under ~200 lines
     "max_subtypes": 8,
     "contested_days": 30,
     "verified_stale_days": 90,
@@ -381,20 +382,30 @@ def cmd_check(wiki: Path, args) -> int:
             add("warn", "subtype", f"{ENTITY_DIR}/{name}/ has no _template.md (declared categories need a field template)")
     if len(subs) > s["max_subtypes"]:
         add("warn", "subtype", f"{len(subs)} entity categories (> {s['max_subtypes']}); confirm with the user")
-    size = lambda n: (wiki / n).stat().st_size if (wiki / n).exists() else 0
-    q, m = size("index.md"), size("index.md") + size("SCHEMA.md")
-    if q > s["index_budget_kb"] * 1024:
-        big = sorted((sec for sec in index_sections(root_index) if sec[2]), key=lambda sec: -sec[3])[:3]
-        hint = ", ".join(f"{key} ({n} lines, {b / 1024:.1f}KB)" for _, key, n, b in big)
-        add("warn", "budget", f"index.md {q / 1024:.1f}KB (> {s['index_budget_kb']}KB); largest sections: {hint}. "
-                              f"Split one with `wiki-tool.py index split <section>`")
+    # Size limits count lines, not bytes (a CJK character is 3 bytes in UTF-8), and follow published
+    # practice: Hermes llm-wiki splits a section past 50 entries and the index past 200 entries;
+    # Anthropic keeps always-loaded instruction files under 200 lines.
+    entry = lambda line: line.startswith("- [[")
+    root_entries = sum(1 for l in root_index.splitlines() if entry(l))
+    total_entries = root_entries + sum(1 for p in subs_idx for l in p.read_text(encoding="utf-8").splitlines() if entry(l))
+    if root_entries > s["index_max_entries"]:
+        big = sorted((sec for sec in index_sections(root_index) if sec[2]), key=lambda sec: -sec[2])[:3]
+        hint = ", ".join(f"{key} ({n})" for _, key, n, _ in big)
+        add("warn", "budget", f"index.md has {root_entries} entries (> {s['index_max_entries']}); largest sections: "
+                              f"{hint}. Move one out with `wiki-tool.py index split <section>`")
+    for _, key, n, _ in index_sections(root_index):
+        if n > s["section_max_entries"]:
+            add("warn", "budget", f"index section {key} has {n} entries (> {s['section_max_entries']}); "
+                                  f"`wiki-tool.py index split {key}`")
     for p in subs_idx:
-        b = p.stat().st_size
-        if b > s["index_budget_kb"] * 1024:
-            add("warn", "budget", f"{rel(p)} {b / 1024:.1f}KB (> {s['index_budget_kb']}KB); "
-                                  "split this section by subfolder or add a search tool")
-    if m > s["edit_budget_kb"] * 1024:
-        add("warn", "budget", f"SCHEMA.md + index.md {m / 1024:.1f}KB (> {s['edit_budget_kb']}KB)")
+        n = sum(1 for l in p.read_text(encoding="utf-8").splitlines() if entry(l))
+        if n > s["index_max_entries"]:
+            add("warn", "budget", f"{rel(p)} has {n} entries (> {s['index_max_entries']}); "
+                                  "split this category into subfolders or add a search tool")
+    schema_lines = len((wiki / "SCHEMA.md").read_text(encoding="utf-8").splitlines()) if (wiki / "SCHEMA.md").exists() else 0
+    if schema_lines > s["schema_max_lines"]:
+        add("warn", "budget", f"SCHEMA.md has {schema_lines} lines (> {s['schema_max_lines']}); keep only this wiki's "
+                              "conventions there")
     if not (wiki / "SCHEMA.md").exists():
         add("error", "schema", "SCHEMA.md not found; run `init` or point --wiki at the right folder")
     elif s["_has_settings"]:
@@ -420,8 +431,8 @@ def cmd_check(wiki: Path, args) -> int:
         print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")
     errors = sum(1 for i in issues if i[0] == "error")
     warns = len(issues) - errors
-    print(f"\n{len(pages)} page(s); {errors} error(s), {warns} warning(s); "
-          f"entry: index {q / 1024:.1f}/{s['index_budget_kb']}KB, index+SCHEMA {m / 1024:.1f}/{s['edit_budget_kb']}KB")
+    print(f"\n{len(pages)} page(s); {errors} error(s), {warns} warning(s); index {total_entries} entries "
+          f"({root_entries} in index.md, limit {s['index_max_entries']}); SCHEMA {schema_lines}/{s['schema_max_lines']} lines")
     return 1 if errors or (args.strict and warns) else 0
 
 
@@ -459,7 +470,10 @@ def _index_insert(wiki: Path, section: str, line: str) -> None:
 
 def cmd_index(wiki: Path, args) -> int:
     """`index split <section>`: move a section's lines from index.md into <section>/_index.md and leave
-    one pointer line behind. Querying then reads index.md, then only the section index it needs."""
+    one pointer line behind. Querying then reads index.md, then only the section index it needs.
+    `index merge <section>` undoes it."""
+    if args.action == "merge":
+        return cmd_index_merge(wiki, args.section.strip().strip("/"))
     s = load_settings(wiki)
     path = wiki / "index.md"
     text = path.read_text(encoding="utf-8")
@@ -493,7 +507,31 @@ def cmd_index(wiki: Path, args) -> int:
     lines = lines[:head + 1] + [pointer] + [l for l in kept if l.strip()] + [""] + lines[end:]
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     _log(wiki, "update", f"index split {key}", [f"{len(items)} line(s) moved to {key}/{SECTION_INDEX}"])
-    print(f"moved {len(items)} line(s) to {key}/{SECTION_INDEX}; index.md is now {path.stat().st_size / 1024:.1f}KB")
+    print(f"moved {len(items)} line(s) to {key}/{SECTION_INDEX}")
+    return 0
+
+
+def cmd_index_merge(wiki: Path, key: str) -> int:
+    """Undo a split: put <section>/_index.md lines back under the section in index.md."""
+    path = wiki / "index.md"
+    text = path.read_text(encoding="utf-8")
+    secs = {k: i for i, k, _, _ in index_sections(text)}
+    sub = wiki / key / SECTION_INDEX
+    if key not in secs or not sub.exists():
+        print(f"{key} is not a split section (need a `{key}` section in index.md and {key}/{SECTION_INDEX})",
+              file=sys.stderr)
+        return 1
+    items = [l for l in sub.read_text(encoding="utf-8").splitlines() if l.startswith("- ")]
+    lines = text.splitlines()
+    head = secs[key]
+    end = next((j for j in range(head + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+    kept = [l for l in lines[head + 1:end] if l.startswith("- ") and SECTION_INDEX not in l]
+    body = sorted(set(kept + items), key=str.lower)
+    lines = lines[:head + 1] + body + [""] + lines[end:]
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    sub.unlink()
+    _log(wiki, "update", f"index merge {key}", [f"{len(items)} line(s) moved back from {key}/{SECTION_INDEX}"])
+    print(f"moved {len(items)} line(s) back into index.md; removed {key}/{SECTION_INDEX}")
     return 0
 
 
@@ -812,7 +850,7 @@ def main() -> int:
     p.set_defaults(func=cmd_inbox)
 
     p = sub.add_parser("index", help="index maintenance")
-    p.add_argument("action", choices=["split"])
+    p.add_argument("action", choices=["split", "merge"])
     p.add_argument("section", help="section key from index.md, e.g. entities/hosts or concepts")
     p.set_defaults(func=cmd_index)
 

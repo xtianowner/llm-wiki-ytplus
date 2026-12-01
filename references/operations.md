@@ -27,17 +27,24 @@ contested: true             # knowledge pages with an open dispute only
 ```
 
 - File name = unique name across the whole wiki; links are `[[file-name]]`.
-- `index.md`: one line per page, `- [[name]] — one sentence`, under the section whose heading
-  carries `<!-- section: entities/<folder> -->` (or `entities`, `concepts`, …). A few volatile
+- `index.md`: one line per page, `- [[name]] — one short sentence` (about 20 words / 20 汉字),
+  under the section whose heading carries `<!-- section: entities/<folder> -->` (or `entities`,
+  `concepts`, …). Do not repeat what the page's fields already say (status, owner, empty
+  placeholders); keep safety notes such as "ask first". A few volatile
   values (next hearing, renewal date, status) may ride along for scanning, as the gist allows —
   but the page is the source: change both in the same edit, and confirm from the page before
   telling the user a value they will act on.
-- **Splitting the index.** When `index.md` passes its budget, `check` names the largest sections.
+- **Size limits follow published practice and count lines, not bytes**: a section past 50 entries
+  and an index past 200 entries get split (Hermes `llm-wiki`); `SCHEMA.md` and pages stay under
+  200 lines (Anthropic keeps always-loaded instruction files under ~200 lines). Do not split early:
+  one index read is cheaper than two.
+- **Splitting the index.** When a limit is passed, `check` names the largest sections.
   `wiki-tool.py index split <section>` moves that section's lines into `<section>/_index.md` and
   leaves one pointer line; `new` then registers pages there. Querying becomes: root index → the one
   section index you need → the page. Split the fastest-growing sections first (source notes from
-  daily recordings, a big record category). A section index has the same budget; past it, split the
-  category into subfolders or add a search tool (qmd, a small script) as the gist suggests.
+  daily recordings, a big record category). A section index past 200 entries: split the category
+  into subfolders or add a search tool (qmd, a small script) as the gist suggests.
+  `index merge <section>` undoes a split.
 - `log.md`: append only, `## [YYYY-MM-DD] action | title` + one or two lines; actions are
   `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`. Read it with
   `grep "^## \[" log.md | tail`, never whole.
@@ -60,7 +67,8 @@ add a Change log line (date, old → new, `source: user, in chat`), log one line
 ## Updating what is already there (ytplus)
 
 - **Entity fields: one fact, one place, replace.** The fact lives only on its own page; other
-  pages link to it. A changed value replaces the old one; the old value survives as one Change log
+  pages link to it. Summary pages (a project record, an overview) hold one-line conclusions and
+  links; dates, prices, to-do lists and other volatile values live on exactly one page. A changed value replaces the old one; the old value survives as one Change log
   line.
 - **Knowledge pages hold the current conclusion.** For new material decide which case it is:
   - *supplement* — merge into the text, no old version kept;
@@ -77,7 +85,7 @@ add a Change log line (date, old → new, `source: user, in chat`), log one line
 ## Query
 
 1. Read `index.md` to find the pages; for large wikis also search the files (or a search tool such
-   as qmd once the index outgrows its budget). Field values come from the pages themselves.
+   as qmd once the index passes a few hundred entries). Field values come from the pages themselves.
 2. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
    form can be prose, a table, a chart, slides — whatever fits.
 3. File answers worth keeping (a comparison, an analysis, a connection) into `comparisons/` or
@@ -100,7 +108,7 @@ records, update the record in the same task and remove claims it superseded. Do 
 When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
-  budget, category count, stale `@verified` dates, overdue `contested`, orphans, long pages.
+  index and SCHEMA size, category count, stale `@verified` dates, overdue `contested`, orphans, long pages.
 - Semantic (you): contradictions between pages, claims superseded by newer sources, important
   concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
   suggest new questions and sources.

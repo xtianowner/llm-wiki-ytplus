@@ -264,24 +264,60 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(self.wiki, "index", "split", "nope")
         self.assertEqual(rc, 1)
 
-    def test_budget_hint_names_largest_section(self):
-        for i in range(40):
-            run(self.wiki, "new", "concept", f"long-page-{i:02d}", "--summary", "x" * 60)
+    def add_index_entries(self, n, section="concepts"):
+        idx = self.wiki / "index.md"
+        text = idx.read_text(encoding="utf-8")
+        mark = f"<!-- section: {section} -->"
+        head = next(l for l in text.splitlines() if mark in l)
+        lines = "\n".join(f"- [[entry-{i:03d}]] — one line" for i in range(n))
+        idx.write_text(text.replace(head, head + "\n" + lines, 1), encoding="utf-8")
+
+    def test_limits_count_entries_not_bytes(self):
+        self.add_index_entries(40)          # 40 short entries: within every limit
         rc, out = run(self.wiki, "check")
-        self.assertIn("largest sections: concepts", out)
-        self.assertIn("index split", out)
+        self.assertNotIn("[budget]", out)
+        self.assertIn("index 40 entries", out)
+
+    def test_section_over_50_entries(self):
+        self.add_index_entries(51)
+        rc, out = run(self.wiki, "check")
+        self.assertIn("index section concepts has 51 entries (> 50)", out)
+        self.assertIn("index split concepts", out)
+
+    def test_index_over_200_entries_names_largest_sections(self):
+        self.add_index_entries(201)
+        rc, out = run(self.wiki, "check")
+        self.assertIn("index.md has 201 entries (> 200); largest sections: concepts (201)", out)
         run(self.wiki, "index", "split", "concepts")
         rc, out = run(self.wiki, "check")
-        self.assertNotIn("[budget] index.md", out)            # root is back under budget
-        self.assertIn("[budget] concepts/_index.md", out)     # a section index has its own budget
+        self.assertNotIn("[budget] index.md has", out)              # root is back within limits
+        self.assertIn("concepts/_index.md has 201 entries", out)    # a section index has its own limit
 
-    def test_category_without_template_and_budget(self):
+    def test_index_merge_undoes_split(self):
+        for name in ("alpha", "beta"):
+            run(self.wiki, "new", "concept", name)
+        run(self.wiki, "index", "split", "concepts")
+        rc, out = run(self.wiki, "index", "merge", "concepts")
+        self.assertEqual(rc, 0, out)
+        root = (self.wiki / "index.md").read_text(encoding="utf-8")
+        self.assertIn("- [[alpha]]", root)
+        self.assertNotIn("_index.md", root)
+        self.assertFalse((self.wiki / "concepts" / "_index.md").exists())
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+        rc, out = run(self.wiki, "index", "merge", "concepts")
+        self.assertEqual(rc, 1)
+
+    def test_schema_over_200_lines(self):
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8") + "\n".join("- rule" for _ in range(220)), encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("SCHEMA.md has", out)
+
+    def test_category_without_template(self):
         (self.wiki / "entities" / "email").mkdir()
-        (self.wiki / "index.md").write_text((self.wiki / "index.md").read_text(encoding="utf-8") + "x" * 4000,
-                                            encoding="utf-8")
         rc, out = run(self.wiki, "check")
         self.assertIn("entities/email/ has no _template.md", out)
-        self.assertIn("[budget] index.md", out)
 
     def test_requires_newer_skill(self):
         schema = self.wiki / "SCHEMA.md"

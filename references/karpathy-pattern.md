@@ -16,7 +16,7 @@ a checklist, not a replacement.
 | 5 | Ingest: discuss takeaways, write a summary page, update index and every relevant page (10–15 per source), log it; one at a time or batched — **your choice, written into the schema** | same; the choice is asked in the interview and stored in SCHEMA | kept |
 | 6 | Query: read the index, then pages; answer with citations, in any form; **file good answers back** so exploration compounds | same | kept |
 | 7 | Lint, periodically: contradictions, superseded claims, orphans, missing pages, missing cross-references, gaps a web search could fill; suggest questions and sources | mechanical half in `wiki-tool.py check`, semantic half by the agent; plus stale `@verified` dates | kept + extends |
-| 8 | `index.md`: content catalog by category, one line + summary per page; read first | same, with an entry budget | kept + extends |
+| 8 | `index.md`: content catalog by category, one line + summary per page; read first | same; sizes follow Hermes `llm-wiki` (split a section past 50 entries, the index past 200) | kept + extends |
 | 9 | `log.md`: chronological, append-only, ingests / queries / lint passes, prefix `## [date] action \| title` for grep | same | kept |
 | 10 | Grow into a search tool (qmd, or a small script) when the index is no longer enough | same | kept |
 | 11 | Tips: Obsidian, Web Clipper, images in `raw/assets/`, graph view, Marp, **Dataview over frontmatter**, the wiki is a git repo | same; record fields are exactly the frontmatter Dataview queries | kept |

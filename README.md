@@ -29,7 +29,7 @@ So every new task began with re-explaining the same things. This skill adds reco
 - **Records**: categories you name, each with a field template; changed facts are replaced, the old value kept as one change-log line
 - **Sensitive data in three tiers**: plain, masked (`138****1234`), pointer-only; lint scan and a git hook
 - **Several machines and agents**: one central repo, pull before writing; the log merges without conflicts
-- **Cheap to start a task**: a query reads a 3KB index; an edit adds 3KB of rules
+- **Cheap to start a task**: a query reads the index first — one line per page, split into section indexes only past 200 entries
 - **Readable for humans**: every wiki gets a user guide, and every write says where it went
 
 ## Quick start

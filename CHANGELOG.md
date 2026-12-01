@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 — 2026-12-01
+
+- **Size limits now follow published practice and count lines, not bytes.** The old 3KB index / 6KB entry budgets were our own and far too tight for Chinese (3 bytes per character): a 36-page wiki hit them. New defaults: split an index section past **50 entries** and the index past **200 entries** (Hermes `llm-wiki`); keep `SCHEMA.md` under **200 lines** (Anthropic's guidance for always-loaded instruction files). Settings `index_max_entries`, `section_max_entries`, `schema_max_lines` replace `index_budget_kb` / `edit_budget_kb`.
+- `wiki-tool.py index merge <section>` undoes a split.
+- Writing rules: an index line is one short sentence and does not repeat page fields; summary pages (project records, overviews) hold conclusions and links, while dates, prices and to-dos live on one page only.
+- Existing wikis: no action needed; `check` simply stops warning below the new limits.
+
 ## 0.1.3 — 2026-12-01
 
 - **Index splitting** (found in real use: a 36-page wiki filled the 3KB index budget). `wiki-tool.py index split <section>` moves a section's lines into `<section>/_index.md` and leaves a pointer line; `new` registers pages there; `check` counts pages listed in section indexes, gives each section index its own budget, and — when the root index is over budget — names the largest sections to split.
