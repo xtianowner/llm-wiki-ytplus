@@ -1,0 +1,81 @@
+# SCHEMA.md template
+
+`SCHEMA.md` holds **this wiki's own conventions** — what it records and how. It never repeats the
+skill's general procedures (those live in the skill, so upgrading the skill never overwrites the
+user's conventions). Target size: under 3KB.
+
+`wiki-tool.py init` writes the settings frontmatter and copies the block between the markers
+below. Fill every `<…>` from the init interview, in the user's language. Delete sections that do
+not apply rather than leaving them empty.
+
+## Settings (frontmatter)
+
+| key | default | meaning |
+|---|---|---|
+| `managed_by` | `llm-wiki-ytplus` | which skill may write this wiki; other wiki skills treat it as read-only |
+| `requires_skill` | tool version at init | an agent with an older skill reads but does not write |
+| `language` | `en` | language for headings, the user guide and replies |
+| `inbox_dir` | empty | manuscript inbox folder; empty = off (see `inbox.md`) |
+| `index_budget_kb` / `edit_budget_kb` | 3 / 6 | entry budgets checked by `check` |
+| `max_subtypes` | 8 | entity categories above this trigger a warning |
+| `contested_days` | 30 | contested knowledge pages older than this are listed |
+| `verified_stale_days` | 90 | `@verified` dates older than this are listed |
+| `page_max_lines` | 200 | split pages longer than this |
+| `required` | title, type, created, updated | frontmatter keys every page needs |
+| `secrets_policy` | `block` | `warn` = the user explicitly allows secrets in this (private) wiki: `check` lists them, hooks let them through |
+| `plain_fields` | — | fields the user explicitly allowed in plaintext (exempt from `@mask`/`@ref`) |
+| `leak_patterns` | — | extra regexes to treat as leaks (e.g. national ID, local phone format) |
+| `leak_exempt_paths` | — | paths the user explicitly allowed to hold plaintext |
+
+Lists use the indented form:
+
+```yaml
+leak_patterns:
+  - (?<!\d)1[3-9]\d{9}(?!\d)
+  - (?<![\dXx])\d{17}[\dXx](?![\dXx])
+```
+
+Every relaxation (`plain_fields`, `leak_exempt_paths`, raised limits) must come from something the
+user said; note when and why in the Local notes section.
+
+<!-- BEGIN SCHEMA -->
+# Wiki rules
+
+## Purpose
+
+<one sentence: who uses this wiki and for what>
+
+## Entity categories
+
+Declared by the user only. Adding, renaming or merging a category is a structure change: ask first.
+
+| Category | Folder | One page is | Unique name | Template |
+|---|---|---|---|---|
+| <name> | `entities/<folder>/` | <one thing> | <rule, e.g. ssh alias> | `entities/<folder>/_template.md` |
+
+## Field conventions
+
+- Field flags in templates: `@required`, `@mask` (write a masked value), `@ref` (write a pointer),
+  `@verified` (only a date of real verification), `@plain` (documentation only).
+- <local conventions, e.g. "owner: personal | company">
+
+## Sensitive data
+
+- Masked: <fields>
+- Pointer only: <fields>; values live in <where>
+- Plaintext explicitly allowed by the user: <none, or fields/paths + date the user said so>
+
+## Ask first
+
+Default: changes that move or rename what the user already knows — new/renamed/merged categories,
+folders, page moves or renames, naming rules, more than 10 pages at once.
+<local additions or relaxations>
+
+## Import mode
+
+<one source at a time with discussion | batch with a summary at the end>
+
+## Local notes
+
+<anything else specific to this wiki; dated>
+<!-- END SCHEMA -->

@@ -1,0 +1,75 @@
+---
+name: llm-wiki-ytplus
+description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
+version: 0.1.0
+author: XTian (built on Hermes Agent llm-wiki)
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [wiki, knowledge-base, records, markdown]
+    category: research
+---
+
+# LLM Wiki (ytplus)
+
+Karpathy's pattern: you write and maintain the wiki; the user curates sources, asks, decides.
+Plus: record categories with fixed fields, so facts the user tracks stay current.
+
+**Where:** wiki = `$WIKI_PATH`, else the folder with `SCHEMA.md`, else `~/wiki`.
+Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|inbox|hook`.
+No `SCHEMA.md` → run the interview in `references/init-interview.md`.
+
+## Read by task
+
+| Task | Read | Not |
+|---|---|---|
+| Answer a question | `index.md` to locate → the pages (facts come from pages) | SCHEMA, log |
+| Record / update / ingest | + `SCHEMA.md`, the category `_template.md`, `references/operations.md` | log in full |
+| Lint | `wiki-tool.py check`, then `operations.md` § Lint | — |
+| History | `grep "^## \[" log.md \| tail` | the whole log |
+| Inbox (if `inbox_dir` set) | `wiki-tool.py inbox`, `references/inbox.md` | — |
+
+Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
+
+## Core rules
+
+- `raw/` is immutable. You write the wiki; the user rarely edits it.
+- Ingest updates every affected page and writes a summary in `sources/`; something the user says
+  in chat is a source too.
+- Good answers are filed back into `queries/` or `comparisons/`.
+- **Record fields: one fact, one place, replace;** old value → one Change log line with its source.
+- **Knowledge pages: current conclusion only.** Supplement → merge; supersede → rewrite + one log
+  line; dispute → keep both claims with sources, `contested: true`, ask the user.
+- **Categories come only from the user.** Never infer or propose one. The user asking to track a
+  new kind of thing *is* the yes: add it, then report its fields. Unclear whether they want a
+  category or just a note on a page → ask. `new` refuses undeclared categories.
+
+## Every write
+
+1. Git wiki with a remote: `git pull` first. Re-read the page right before editing; afterwards
+   check others' newer values survived.
+2. Bump `updated`; new page → index line (`new` does it); if the index line repeats a value you
+   changed (a date, a status), fix it in the same edit; `log.md` line.
+3. `check` passes; commit and push if git.
+4. Reply with where it went, user-facing name + path:
+   "Records › VPS › hk01, field renew_at (`entities/vps/hk01.md`)".
+
+Your own work changed something the wiki records (deploy, migrate, retire) → update it in the same
+task. Ask first (unless the user just asked for it): new/renamed/merged categories or folders, moving or
+renaming pages, naming rules, 10+ pages at once. Keep the user guide in sync when categories or fields change.
+
+## Red lines
+
+- No plaintext secrets: `@mask` / `@ref` fields hold masked values or pointers
+  (`references/sensitive-data.md`), unless the user allowed it in SCHEMA.
+- Never put a guess in a field. Unknown → `待确认` / `?` (satisfies `@required`, `check` lists it)
+  and ask; `@verified` dates only from real verification.
+- Never edit `raw/` or the inbox. `managed_by` other than `llm-wiki-ytplus`, or `check` reporting
+  `[version]` → read-only.
+
+## References
+
+`karpathy-pattern.md` (the gist vs this skill) · `init-interview.md` · `schema-template.md` ·
+`operations.md` · `sensitive-data.md` · `git-and-remote.md` · `user-guide-template.md` · `inbox.md` ·
+`backend-choice.md` (Feishu / Notion / Obsidian as the store?)

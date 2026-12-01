@@ -1,0 +1,345 @@
+"""End-to-end tests for scripts/wiki-tool.py: build a wiki from an empty folder and exercise
+every command. Stdlib only: `python3 -m unittest discover -s tests`."""
+
+import datetime as dt
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parent.parent / "scripts" / "wiki-tool.py"
+GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+GIT_ENV.pop("WIKI_PATH", None)
+
+VPS_TEMPLATE = textwrap.dedent("""\
+    ---
+    title: ""
+    type: entity
+    subtype: vps
+    ip: ""              # @required
+    ssh_port: 22
+    secret_ref: ""      # @ref
+    phone: ""           # @mask
+    renew_at: ""
+    last_verified: ""   # @verified
+    ---
+    # {title}
+
+    ## Summary
+
+    ## Change log
+
+    - {date} created
+
+    ## Related
+    """)
+
+
+def run(wiki, *args, cwd=None):
+    p = subprocess.run([sys.executable, str(TOOL), "--wiki", str(wiki), *args],
+                       capture_output=True, text=True, env=GIT_ENV, cwd=cwd)
+    return p.returncode, p.stdout + p.stderr
+
+
+def git(wiki, *args):
+    return subprocess.run(["git", "-C", str(wiki), *args], capture_output=True, text=True, env=GIT_ENV)
+
+
+def set_fields(path: Path, **fields):
+    text = path.read_text(encoding="utf-8")
+    for k, v in fields.items():
+        lines = text.splitlines()
+        lines = [f"{k}: {v}" if l.startswith(f"{k}:") else l for l in lines]
+        text = "\n".join(lines) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+class WikiToolTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.wiki = Path(self.tmp.name) / "wiki"
+        rc, out = run(self.wiki, "init", "--lang", "zh", "--inbox", "inbox", "--git")
+        self.assertEqual(rc, 0, out)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def declare_vps(self):
+        d = self.wiki / "entities" / "vps"
+        d.mkdir(parents=True)
+        (d / "_template.md").write_text(VPS_TEMPLATE, encoding="utf-8")
+        idx = self.wiki / "index.md"
+        idx.write_text(idx.read_text(encoding="utf-8") + "\n## VPS <!-- section: entities/vps -->\n",
+                       encoding="utf-8")
+
+    def make_hk01(self, **fields):
+        self.declare_vps()
+        rc, out = run(self.wiki, "new", "entity", "hk01", "--subtype", "vps", "--summary", "香港代理机")
+        self.assertEqual(rc, 0, out)
+        page = self.wiki / "entities" / "vps" / "hk01.md"
+        set_fields(page, **{"ip": "203.0.113.10", "secret_ref": "1password:infra/hk01", "phone": "138****1234",
+                            **fields})
+        return page
+
+    # --- init -----------------------------------------------------------------------------
+    def test_init_scaffold(self):
+        for f in ("SCHEMA.md", "index.md", "log.md", "使用说明.md"):
+            self.assertTrue((self.wiki / f).exists(), f)
+        for d in ("entities", "concepts", "comparisons", "queries", "sources", "raw", "inbox"):
+            self.assertTrue((self.wiki / d).is_dir(), d)
+        self.assertIn("managed_by: llm-wiki-ytplus", (self.wiki / "SCHEMA.md").read_text(encoding="utf-8"))
+        self.assertIn("<!-- section: entities -->", (self.wiki / "index.md").read_text(encoding="utf-8"))
+        self.assertTrue((self.wiki / ".git" / "hooks" / "pre-commit").exists())
+        self.assertIn("log.md merge=union", (self.wiki / ".gitattributes").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)            # only warnings (guide stub)
+        self.assertIn("[guide]", out)
+        rc, out = run(self.wiki, "init")
+        self.assertEqual(rc, 1, out)            # refuses to overwrite
+
+    # --- new ------------------------------------------------------------------------------
+    def test_new_from_template_registers_index_and_log(self):
+        page = self.make_hk01()
+        text = page.read_text(encoding="utf-8")
+        self.assertIn("title: hk01", text)
+        self.assertIn("subtype: vps", text)
+        self.assertNotIn("@required", text)     # template annotations are not copied
+        self.assertIn(f"- {dt.date.today().isoformat()} created", text)
+        idx = (self.wiki / "index.md").read_text(encoding="utf-8")
+        self.assertIn("## VPS <!-- section: entities/vps -->\n- [[hk01]] — 香港代理机", idx)
+        self.assertIn("create | entities/vps/hk01", (self.wiki / "log.md").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+
+    def test_new_refuses_undeclared_category_and_duplicates(self):
+        rc, out = run(self.wiki, "new", "entity", "gmail-main", "--subtype", "email")
+        self.assertEqual(rc, 1)
+        self.assertIn("not declared", out)
+        self.assertFalse((self.wiki / "entities" / "email").exists())
+        self.make_hk01()
+        rc, out = run(self.wiki, "new", "concept", "hk01")
+        self.assertEqual(rc, 1)
+        self.assertIn("already used", out)
+        rc, out = run(self.wiki, "new", "concept", "bad name")
+        self.assertEqual(rc, 1)
+
+    def test_new_plain_kinds(self):
+        for kind, name in (("concept", "wg-debug"), ("source", "price-mail"), ("query", "why-slow"),
+                           ("comparison", "vps-vendors"), ("entity", "acme-corp")):
+            rc, out = run(self.wiki, "new", kind, name)
+            self.assertEqual(rc, 0, out)
+        self.assertTrue((self.wiki / "sources" / "price-mail.md").exists())
+        self.assertIn("[[wg-debug]]", (self.wiki / "index.md").read_text(encoding="utf-8"))
+
+    # --- check: fields and leaks ----------------------------------------------------------
+    def test_required_field_missing(self):
+        page = self.make_hk01(ip='""')
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 1)
+        self.assertIn("missing required field `ip`", out)
+
+    def test_unknown_value_satisfies_required_but_is_listed(self):
+        self.make_hk01(ip="待确认", phone="?")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("missing required field", out)
+        self.assertIn("[unknown] entities/vps/hk01.md `ip` not known yet", out)
+        self.assertNotIn("should be masked", out)   # "?" in a @mask field is not a leak
+
+    def test_mask_and_ref_fields(self):
+        self.make_hk01(phone="13812345678", secret_ref="hunter2pass")
+        rc, out = run(self.wiki, "check", "--leak-only")
+        self.assertEqual(rc, 1)
+        self.assertIn("`phone` should be masked", out)
+        self.assertIn("`secret_ref` should hold a pointer", out)
+        self.assertNotIn("13812345678", out)    # never echo the value
+        self.assertNotIn("hunter2pass", out)
+
+    def test_plain_fields_respects_user_choice(self):
+        self.make_hk01(phone="13812345678")
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("inbox_dir:", "plain_fields: [phone]\ninbox_dir:", 1),
+                          encoding="utf-8")
+        rc, out = run(self.wiki, "check", "--leak-only")
+        self.assertEqual(rc, 0, out)
+
+    def test_secret_shapes_anywhere(self):
+        run(self.wiki, "new", "concept", "notes")
+        page = self.wiki / "concepts" / "notes.md"
+        page.write_text(page.read_text(encoding="utf-8") + "\npassword: Sup3rSecret!\nkey sk-abcdefghijklmnopqrstu\n"
+                        "ok: password: env:SOME_VAR\n", encoding="utf-8")
+        (self.wiki / "raw" / "mail.txt").write_text("token ghp_" + "a" * 36 + "\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check", "--leak-only")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.count("[LEAK]"), 3, out)
+        self.assertIn("raw/mail.txt", out)
+
+    def test_secrets_policy_warn_allows_but_lists(self):
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("inbox_dir:", "secrets_policy: warn\ninbox_dir:", 1),
+                          encoding="utf-8")
+        self.make_hk01(secret_ref="hunter2pass")
+        (self.wiki / "raw" / "creds.md").write_text("password=Sup3rSecret!\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[secret] raw/creds.md", out)
+        self.assertIn("[secret] entities/vps/hk01.md field `secret_ref`", out)
+        rc, out = run(self.wiki, "check", "--leak-only")
+        self.assertEqual(rc, 0, out)
+        git(self.wiki, "add", "-A")
+        r = git(self.wiki, "commit", "-qm", "secrets allowed")          # hook lets it through
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[secret] raw/creds.md", r.stdout + r.stderr)
+
+    def test_custom_leak_pattern_and_exempt_path(self):
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace(
+            "inbox_dir:", "leak_patterns:\n  - (?<!\\d)1[3-9]\\d{9}(?!\\d)\nleak_exempt_paths:\n  - raw/private\ninbox_dir:", 1),
+            encoding="utf-8")
+        (self.wiki / "raw" / "private").mkdir()
+        (self.wiki / "raw" / "private" / "a.md").write_text("13812345678\n", encoding="utf-8")
+        (self.wiki / "raw" / "b.md").write_text("call 13912345678\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check", "--leak-only")
+        self.assertEqual(rc, 1)
+        self.assertIn("raw/b.md", out)
+        self.assertNotIn("raw/private", out)
+
+    # --- check: structure -----------------------------------------------------------------
+    def test_links_index_orphans(self):
+        run(self.wiki, "new", "concept", "a")
+        run(self.wiki, "new", "concept", "b")
+        a = self.wiki / "concepts" / "a.md"
+        a.write_text(a.read_text(encoding="utf-8") + "\nsee [[b]] and [[missing]] and `[[code-example]]`\n",
+                     encoding="utf-8")
+        (self.wiki / "concepts" / "c.md").write_text("---\ntitle: c\ntype: concept\ncreated: 2026-01-01\n"
+                                                    "updated: 2026-01-01\n---\n# c\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 1)
+        self.assertIn("[[missing]] does not exist", out)
+        self.assertNotIn("code-example", out)
+        self.assertIn("concepts/c.md is not listed in index.md", out)
+        self.assertIn("a has no inbound links", out)
+        self.assertNotIn("b has no inbound links", out)
+
+    def test_contested_and_stale_verified(self):
+        old = (dt.date.today() - dt.timedelta(days=120)).isoformat()
+        page = self.make_hk01(last_verified=old)
+        run(self.wiki, "new", "concept", "dispute")
+        c = self.wiki / "concepts" / "dispute.md"
+        set_fields(c, updated=old)
+        c.write_text(c.read_text(encoding="utf-8").replace("tags: []", "tags: []\ncontested: true"), encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("[stale]", out)
+        self.assertIn("[contested]", out)
+        rc_strict, _ = run(self.wiki, "check", "--strict")
+        self.assertEqual(rc_strict, 1)
+
+    def test_category_without_template_and_budget(self):
+        (self.wiki / "entities" / "email").mkdir()
+        (self.wiki / "index.md").write_text((self.wiki / "index.md").read_text(encoding="utf-8") + "x" * 4000,
+                                            encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("entities/email/ has no _template.md", out)
+        self.assertIn("[budget] index.md", out)
+
+    def test_requires_newer_skill(self):
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("requires_skill: 0.1.0", "requires_skill: 9.0.0"),
+                          encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 1)
+        self.assertIn("[version]", out)
+
+    def test_wiki_found_from_cwd(self):
+        p = subprocess.run([sys.executable, str(TOOL), "check"], capture_output=True, text=True,
+                           env=GIT_ENV, cwd=self.wiki)
+        self.assertIn("page(s)", p.stdout)
+
+    # --- hooks ----------------------------------------------------------------------------
+    def test_pre_commit_hook_blocks_secrets(self):
+        self.make_hk01()
+        git(self.wiki, "add", "-A")
+        r = git(self.wiki, "commit", "-qm", "clean")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.wiki / "raw" / "leak.md").write_text("password=Sup3rSecret!\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        r = git(self.wiki, "commit", "-qm", "leak")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[LEAK] raw/leak.md", r.stdout + r.stderr)
+
+    def test_pre_receive_hook_on_bare_repo(self):
+        bare = Path(self.tmp.name) / "wiki.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        rc, out = run(self.wiki, "hook", "install", "--bare", str(bare))
+        self.assertEqual(rc, 0, out)
+        (self.wiki / ".git" / "hooks" / "pre-commit").unlink()   # let the leak reach the server
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "init")
+        git(self.wiki, "remote", "add", "origin", str(bare))
+        r = git(self.wiki, "push", "-q", "origin", "HEAD:master")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.wiki / "raw" / "leak.md").write_text("key sk-abcdefghijklmnopqrstu\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "leak")
+        r = git(self.wiki, "push", "-q", "origin", "HEAD:master")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[LEAK] raw/leak.md", r.stderr)
+
+    def test_protect_inbox_hook(self):
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "init")
+        rc, out = run(self.wiki, "hook", "install", "--force", "--protect-inbox")
+        self.assertEqual(rc, 0, out)
+        (self.wiki / "inbox" / "note.md").write_text("agent wrote this\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        r = git(self.wiki, "commit", "-qm", "agent edits inbox")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[INBOX] inbox/note.md", r.stdout + r.stderr)
+        self.assertNotIn("plaintext secrets", r.stdout + r.stderr)   # message names the real reason
+        git(self.wiki, "reset", "-q")
+        (self.wiki / "inbox" / "note.md").unlink()
+        run(self.wiki, "new", "concept", "ok-page")
+        git(self.wiki, "add", "-A")
+        r = git(self.wiki, "commit", "-qm", "normal edit")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_hook_install_keeps_existing_hook(self):
+        rc, out = run(self.wiki, "hook", "install")
+        self.assertTrue((self.wiki / ".git" / "hooks" / "pre-commit.llm-wiki-ytplus").exists())
+        self.assertIn("already exists", out)
+
+    # --- inbox ----------------------------------------------------------------------------
+    def test_inbox_flow(self):
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "init")
+        rc, out = run(self.wiki, "inbox", "--notify")
+        self.assertEqual((rc, out), (0, ""))
+        (self.wiki / "inbox" / "note.md").write_text("jp02 maybe retire\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "note")
+        rc, out = run(self.wiki, "inbox", "--notify")
+        self.assertIn("inbox/note.md", out)
+        rc, out = run(self.wiki, "inbox")
+        self.assertIn("jp02 maybe retire", out)
+        head = git(self.wiki, "rev-parse", "--short", "HEAD").stdout.strip()
+        with (self.wiki / "log.md").open("a", encoding="utf-8") as f:
+            f.write(f"\n## [{dt.date.today().isoformat()}] review | inbox @{head}\n")
+        git(self.wiki, "commit", "-qam", "review")
+        rc, out = run(self.wiki, "inbox", "--notify")
+        self.assertEqual((rc, out), (0, ""))
+
+    def test_inbox_off(self):
+        wiki2 = Path(self.tmp.name) / "w2"
+        run(wiki2, "init")
+        rc, out = run(wiki2, "inbox")
+        self.assertIn("inbox is off", out)
+        rc, out = run(wiki2, "inbox", "--notify")
+        self.assertEqual((rc, out), (0, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

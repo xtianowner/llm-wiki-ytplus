@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+"""wiki-tool — helper for knowledge bases maintained with the llm-wiki-ytplus skill.
+
+Stdlib only, Python 3.8+. The agent does the writing; this tool scaffolds, creates pages,
+and runs the mechanical half of lint (the semantic half is the agent's job).
+
+Wiki location: --wiki PATH, else $WIKI_PATH, else the current directory if it holds
+SCHEMA.md, else ~/wiki.
+
+    wiki-tool.py init [--lang zh|en] [--inbox DIR] [--git]
+    wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S]
+    wiki-tool.py check [--leak-only] [--strict]
+    wiki-tool.py inbox [--notify]
+    wiki-tool.py hook install [--bare REPO] [--force]
+
+Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+TOOL_VERSION = "0.1.0"
+PRODUCT = "llm-wiki-ytplus"
+SKILL_DIR = Path(__file__).resolve().parent.parent
+
+ENTITY_DIR = "entities"
+KIND_DIRS = {"entity": ENTITY_DIR, "concept": "concepts", "comparison": "comparisons",
+             "query": "queries", "source": "sources"}
+PAGE_DIRS = tuple(KIND_DIRS.values())
+ROOT_DOCS = ("SCHEMA.md", "index.md", "log.md", "overview.md", "README.md", "使用说明.md", "GUIDE.md")
+TEXT_EXT = {".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml", ".env", ".conf", ".ini", ".toml"}
+EMPTY_VALUES = {"", "none", "n/a", "-", "—", "null", "无"}
+# "Not known yet": satisfies @required without forcing the agent to guess; listed as a warning.
+UNKNOWN_VALUES = {"?", "？", "unknown", "tbd", "待确认", "待补", "未知"}
+
+DEFAULTS = {
+    "managed_by": PRODUCT,
+    "requires_skill": "0.0.0",
+    "language": "en",
+    "index_budget_kb": 3,
+    "edit_budget_kb": 6,
+    "max_subtypes": 8,
+    "contested_days": 30,
+    "verified_stale_days": 90,
+    "page_max_lines": 200,
+    "inbox_dir": "",
+    # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
+    # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
+    "secrets_policy": "block",
+    "required": ["title", "type", "created", "updated"],
+    "plain_fields": [],
+    "leak_patterns": [],
+    "leak_exempt_paths": [],
+}
+
+# ---------------------------------------------------------------------------
+# Leak scanner. Kept as source text so `hook install` can embed the exact same code into a
+# self-contained git hook that works even where the skill is not installed.
+LEAK_CORE = r'''
+import re
+
+LEAK_PATTERNS = [
+    (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
+    # Case-insensitive on the keyword only: a global (?i) makes the negated class below also
+    # exclude "s" and "k" (they case-fold to U+017F / U+212A inside \u0080-￿).
+    (r"\b(?i:password|passwd|pwd|pass)\s*[:=]\s*['\"]?"
+     r"(?!\$\{|<|\{\{|env:|vault:|op://|bw:|keychain:|1password:|none\b)[^\s'\"<>{}|`\u0080-￿]{6,}",
+     "password"),
+    (r"(?:密码|口令)\s*[:=：]\s*(?!env:|vault:|op://|bw:|keychain:|1password:)[!-~]{6,}", "password"),
+    (r"\bsk-[A-Za-z0-9_-]{16,}", "API key (sk-)"),
+    (r"\bgh[pousr]_[A-Za-z0-9]{30,}", "GitHub token"),
+    (r"\bxox[abpr]-[A-Za-z0-9-]{10,}", "Slack token"),
+    (r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", "JWT"),
+    (r"\bAKIA[0-9A-Z]{16}\b", "AWS access key"),
+    (r"\bAIza[0-9A-Za-z_-]{35}\b", "Google API key"),
+]
+
+
+def scan_text(text, extra_patterns=()):
+    """Return [(label, 12-char prefix)]; never the full matched value."""
+    hits = []
+    pats = list(LEAK_PATTERNS) + [(p, "custom pattern") for p in extra_patterns]
+    for pattern, label in pats:
+        try:
+            rx = re.compile(pattern)
+        except re.error:
+            continue
+        for m in rx.finditer(text):
+            hits.append((label, m.group(0)[:12].replace("\n", " ")))
+    return hits
+'''
+exec(LEAK_CORE)  # defines LEAK_PATTERNS, scan_text
+
+
+# ---------------------------------------------------------------------------
+# Frontmatter: flat YAML subset — `key: value`, `key: [a, b]`, and `key:` + indented `- item`.
+
+def split_frontmatter(text: str):
+    """(frontmatter lines, body). No frontmatter -> ([], text)."""
+    if not text.startswith("---"):
+        return [], text
+    lines = text.splitlines()
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            return lines[1:i], "\n".join(lines[i + 1:])
+    return [], text
+
+
+def _strip_comment(val: str) -> str:
+    if val[:1] in ("'", '"'):
+        q = val[0]
+        end = val.find(q, 1)
+        return val[1:end] if end > 0 else val[1:]
+    return val.split(" #")[0].strip()
+
+
+def _scalar(val: str):
+    val = _strip_comment(val.strip())
+    if val.startswith("[") and val.endswith("]"):
+        return [v.strip().strip("'\"") for v in val[1:-1].split(",") if v.strip()]
+    return val
+
+
+def parse_fm(lines) -> dict:
+    out: dict = {}
+    key = None
+    for raw in lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if raw[:1] in (" ", "\t") and raw.strip().startswith("- ") and key:
+            if not isinstance(out.get(key), list):
+                out[key] = []
+            out[key].append(_strip_comment(raw.strip()[2:].strip()))
+            continue
+        if ":" not in raw:
+            continue
+        k, v = raw.split(":", 1)
+        key = k.strip()
+        out[key] = _scalar(v) if v.strip() else ""
+    return out
+
+
+def parse_template(path: Path) -> dict:
+    """{field: set(flags)} from `field: default  # @required @mask ...` lines."""
+    fields: dict = {}
+    fm, _ = split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+    for raw in fm:
+        if raw[:1] in (" ", "\t") or ":" not in raw or raw.lstrip().startswith("#"):
+            continue
+        k, rest = raw.split(":", 1)
+        flags = set(re.findall(r"@(\w+)", rest.split(" #", 1)[1])) if " #" in rest else set()
+        fields[k.strip()] = flags
+    return fields
+
+
+def read_page(path: Path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fm_lines, body = split_frontmatter(text)
+    return parse_fm(fm_lines), body, text
+
+
+# ---------------------------------------------------------------------------
+# Wiki context
+
+def find_wiki(arg: str | None) -> Path:
+    if arg:
+        return Path(arg).expanduser().resolve()
+    if os.environ.get("WIKI_PATH"):
+        return Path(os.environ["WIKI_PATH"]).expanduser().resolve()
+    if (Path.cwd() / "SCHEMA.md").exists():
+        return Path.cwd().resolve()
+    return (Path.home() / "wiki").resolve()
+
+
+def load_settings(wiki: Path) -> dict:
+    s = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULTS.items()}
+    s["_has_settings"] = False
+    schema = wiki / "SCHEMA.md"
+    if schema.exists():
+        fm, _ = split_frontmatter(schema.read_text(encoding="utf-8", errors="replace"))
+        data = parse_fm(fm)
+        if data:
+            s["_has_settings"] = True
+        for k, v in data.items():
+            if k in DEFAULTS and isinstance(DEFAULTS[k], int):
+                try:
+                    v = int(v)
+                except (TypeError, ValueError):
+                    continue
+            elif k in DEFAULTS and isinstance(DEFAULTS[k], list) and not isinstance(v, list):
+                v = [v] if v else []
+            s[k] = v
+    return s
+
+
+def version_tuple(v: str):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
+
+
+def strip_code(text: str) -> str:
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    return re.sub(r"`[^`\n]*`", "", text)
+
+
+def wikilinks(text: str) -> list:
+    return [m.split("|")[0].split("#")[0].strip()
+            for m in re.findall(r"\[\[([^\]]+)\]\]", strip_code(text)) if m.strip()]
+
+
+def is_template(p: Path) -> bool:
+    return p.name.startswith("_template")
+
+
+def all_md(wiki: Path, sub: str):
+    d = wiki / sub
+    if not d.is_dir():
+        return []
+    return sorted(p for p in d.rglob("*.md") if not any(x.startswith(".") for x in p.relative_to(wiki).parts))
+
+
+def subtypes(wiki: Path) -> dict:
+    """{subtype: template path or None} for each directory under entities/."""
+    out = {}
+    root = wiki / ENTITY_DIR
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and not d.name.startswith((".", "_")):
+                tpls = sorted(d.glob("_template*.md"))
+                out[d.name] = tpls[0] if tpls else None
+    return out
+
+
+def today() -> dt.date:
+    return dt.date.today()
+
+
+def as_date(v):
+    try:
+        return dt.date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# check
+
+def cmd_check(wiki: Path, args) -> int:
+    s = load_settings(wiki)
+    issues = []  # (severity, tag, message); severity: error | warn
+    secrets_warn = str(s["secrets_policy"]).strip().lower() == "warn"
+
+    def add(sev, tag, msg):
+        if tag == "LEAK" and secrets_warn:
+            sev, tag = "warn", "secret"   # allowed by the user in SCHEMA; still listed
+        issues.append((sev, tag, msg))
+
+    rel = lambda p: str(p.relative_to(wiki))
+    exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
+                   for x in s["leak_exempt_paths"])
+
+    # --- leaks: every text file, raw/ and inbox included
+    for p in sorted(wiki.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in TEXT_EXT or ".git" in p.relative_to(wiki).parts:
+            continue
+        r = rel(p)
+        if exempt and (r.startswith(exempt) or r in exempt):
+            continue
+        for label, prefix in scan_text(p.read_text(encoding="utf-8", errors="replace"), s["leak_patterns"]):
+            add("error", "LEAK", f"{r} looks like {label}: {prefix}…")
+
+    pages = [p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p)]
+    templates = [p for d in PAGE_DIRS for p in all_md(wiki, d) if is_template(p)]
+    stems = {p.stem for p in pages + templates} | {Path(n).stem for n in ROOT_DOCS if (wiki / n).exists()}
+    subs = subtypes(wiki)
+    tpl_fields = {name: parse_template(t) for name, t in subs.items() if t}
+    plain = set(s["plain_fields"])
+
+    # --- page-level leaks in sensitive fields (needs frontmatter + template)
+    for p in pages:
+        fm, body, _ = read_page(p)
+        parts = p.relative_to(wiki).parts
+        sub = parts[1] if parts[0] == ENTITY_DIR and len(parts) > 2 else None
+        for key in s["required"]:
+            if not fm.get(key):
+                add("error", "frontmatter", f"{rel(p)} missing `{key}`")
+        if sub and sub in tpl_fields:
+            for field, flags in tpl_fields[sub].items():
+                val = fm.get(field)
+                sval = val if isinstance(val, str) else ", ".join(val) if isinstance(val, list) else ""
+                empty = sval.strip().lower() in EMPTY_VALUES
+                unknown = sval.strip().lower() in UNKNOWN_VALUES
+                if "required" in flags and (field not in fm or empty):
+                    add("error", "field", f"{rel(p)} missing required field `{field}` "
+                                          f"(write `待确认` / `?` if not known yet — never guess)")
+                if unknown:
+                    add("warn", "unknown", f"{rel(p)} `{field}` not known yet; ask the user when it fits")
+                if field in plain or empty or unknown:
+                    continue
+                if "mask" in flags and "*" not in sval and "•" not in sval:
+                    add("error", "LEAK", f"{rel(p)} field `{field}` should be masked (e.g. 138****1234): {sval[:4]}…")
+                if "ref" in flags and not re.match(r"^[A-Za-z0-9][\w+.-]*:\S", sval):  # 1password:… starts with a digit
+                    add("error", "LEAK", f"{rel(p)} field `{field}` should hold a pointer like env:NAME, not a value: {sval[:4]}…")
+                if "verified" in flags:
+                    d = as_date(sval)
+                    if d and (today() - d).days > s["verified_stale_days"]:
+                        add("warn", "stale", f"{rel(p)} `{field}` last verified {d} (> {s['verified_stale_days']} days)")
+        elif sub and sub not in tpl_fields:
+            pass  # reported once per subtype below
+        if str(fm.get("contested", "")).lower() == "true":
+            d = as_date(fm.get("updated"))
+            if d and (today() - d).days > s["contested_days"]:
+                add("warn", "contested", f"{rel(p)} contested since {d}, ask the user to decide")
+        n = len(body.splitlines())
+        if n > s["page_max_lines"]:
+            add("warn", "size", f"{rel(p)} has {n} lines (> {s['page_max_lines']}); split it, keep an entry on this page")
+
+    # --- links, index, orphans
+    index_text = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
+    index_links = set(wikilinks(index_text))
+    inbound = {p.stem: 0 for p in pages}
+    for p in pages:
+        _, body, _ = read_page(p)
+        for t in wikilinks(body):
+            if t in stems:
+                if t in inbound and t != p.stem:
+                    inbound[t] += 1
+            else:
+                add("error", "broken", f"{rel(p)} -> [[{t}]] does not exist")
+        if p.stem not in index_links and not re.search(rf"(?<![\w-]){re.escape(p.stem)}(?![\w-])", index_text):
+            add("error", "index", f"{rel(p)} is not listed in index.md")
+    for name in ROOT_DOCS:
+        doc = wiki / name
+        if name in ("index.md", "log.md"):
+            continue  # every page is in the index; an orphan is a page no other page links to
+        if doc.exists():
+            for t in wikilinks(doc.read_text(encoding="utf-8", errors="replace")):
+                if t in inbound:
+                    inbound[t] += 1
+    for name, count in inbound.items():
+        if count == 0:
+            add("warn", "orphan", f"{name} has no inbound links")
+
+    # --- subtypes, budget, schema
+    for name, tpl in subs.items():
+        if tpl is None:
+            add("warn", "subtype", f"{ENTITY_DIR}/{name}/ has no _template.md (declared categories need a field template)")
+    if len(subs) > s["max_subtypes"]:
+        add("warn", "subtype", f"{len(subs)} entity categories (> {s['max_subtypes']}); confirm with the user")
+    size = lambda n: (wiki / n).stat().st_size if (wiki / n).exists() else 0
+    q, m = size("index.md"), size("index.md") + size("SCHEMA.md")
+    if q > s["index_budget_kb"] * 1024:
+        add("warn", "budget", f"index.md {q / 1024:.1f}KB (> {s['index_budget_kb']}KB); split sections or add search")
+    if m > s["edit_budget_kb"] * 1024:
+        add("warn", "budget", f"SCHEMA.md + index.md {m / 1024:.1f}KB (> {s['edit_budget_kb']}KB)")
+    if not (wiki / "SCHEMA.md").exists():
+        add("error", "schema", "SCHEMA.md not found; run `init` or point --wiki at the right folder")
+    elif s["_has_settings"]:
+        if s["managed_by"] != PRODUCT:
+            add("warn", "owner", f"SCHEMA says managed_by: {s['managed_by']}; treat this wiki as read-only")
+        if version_tuple(s["requires_skill"]) > version_tuple(TOOL_VERSION):
+            add("error", "version", f"wiki requires {PRODUCT} >= {s['requires_skill']}, this is {TOOL_VERSION}; "
+                                    "upgrade before writing (read-only until then)")
+    for guide in ("使用说明.md", "GUIDE.md"):
+        if (wiki / guide).exists() and "TODO(init)" in (wiki / guide).read_text(encoding="utf-8", errors="replace"):
+            add("warn", "guide", f"{guide} is still the init stub; write it from references/user-guide-template.md")
+
+    if args.leak_only:
+        leaks = [i for i in issues if i[1] in ("LEAK", "secret")]
+        for _, tag, msg in leaks:
+            print(f"[{tag}] {msg}")
+        return 1 if any(i[1] == "LEAK" for i in leaks) else 0
+
+    order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index",
+             "owner", "secret", "budget", "subtype", "contested", "stale", "unknown", "orphan", "size", "guide"]
+    issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
+    for sev, tag, msg in issues:
+        print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")
+    errors = sum(1 for i in issues if i[0] == "error")
+    warns = len(issues) - errors
+    print(f"\n{len(pages)} page(s); {errors} error(s), {warns} warning(s); "
+          f"entry: index {q / 1024:.1f}/{s['index_budget_kb']}KB, index+SCHEMA {m / 1024:.1f}/{s['edit_budget_kb']}KB")
+    return 1 if errors or (args.strict and warns) else 0
+
+
+# ---------------------------------------------------------------------------
+# new
+
+def _index_insert(wiki: Path, section: str, line: str) -> None:
+    path = wiki / "index.md"
+    text = path.read_text(encoding="utf-8") if path.exists() else "# Index\n"
+    lines = text.splitlines()
+    marks = [f"<!-- section: {section} -->"]
+    if "/" in section:
+        marks.append(f"<!-- section: {section.split('/')[0]} -->")
+    head = next((i for mk in marks for i, l in enumerate(lines) if l.startswith("## ") and mk in l), None)
+    if head is None:
+        lines += ["", f"## {section} <!-- section: {section} -->", line]
+    else:
+        end = next((j for j in range(head + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+        items = [j for j in range(head + 1, end) if lines[j].startswith("- ")]
+        pos = next((j for j in items if lines[j].lower() > line.lower()), (items[-1] + 1) if items else head + 1)
+        lines.insert(pos, line)
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def _log(wiki: Path, action: str, title: str, details=()) -> None:
+    path = wiki / "log.md"
+    entry = f"\n## [{today().isoformat()}] {action} | {title}\n" + "".join(f"- {d}\n" for d in details)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(entry)
+
+
+SKELETONS = {
+    "entity": "# {title}\n\n## Summary\n\n## Change log\n\n- {date} created\n\n## Related\n",
+    "concept": "# {title}\n\n## Current understanding\n\n## Sources\n\n## Change log\n\n- {date} created\n\n## Related\n",
+    "comparison": "# {title}\n\n## Compared\n\n| | | |\n|---|---|---|\n\n## Conclusion\n\n## Sources\n\n## Related\n",
+    "query": "# {title}\n\n## Question\n\n## Answer\n\n## Based on\n\n## Related\n",
+    "source": "# {title}\n\n## What it says\n\n## Pages updated\n\n## Original\n\n- raw: \n",
+}
+
+
+def cmd_new(wiki: Path, args) -> int:
+    if not (wiki / "SCHEMA.md").exists():
+        print(f"no SCHEMA.md in {wiki}; run init first", file=sys.stderr)
+        return 2
+    name = args.name
+    if not re.match(r'^[^\s/\\:*?"<>|.][^\s/\\:*?"<>|]*$', name) or name.endswith(".md"):
+        print(f"invalid name {name!r}: no spaces, slashes or extension", file=sys.stderr)
+        return 1
+    existing = {p.stem: p for d in PAGE_DIRS for p in all_md(wiki, d)}
+    if name in existing or (wiki / f"{name}.md").exists():
+        print(f"name {name!r} already used by {existing.get(name, name)}; names are unique across the wiki", file=sys.stderr)
+        return 1
+    kind = args.kind
+    folder = wiki / KIND_DIRS[kind]
+    template = None
+    section = KIND_DIRS[kind]
+    if args.subtype:
+        if kind != "entity":
+            print("--subtype only applies to entities", file=sys.stderr)
+            return 1
+        subs = subtypes(wiki)
+        if args.subtype not in subs or subs[args.subtype] is None:
+            print(f"entity category {args.subtype!r} is not declared. Categories come only from the user: "
+                  f"ask first, then add it to SCHEMA.md and create {ENTITY_DIR}/{args.subtype}/_template.md",
+                  file=sys.stderr)
+            return 1
+        folder, template, section = folder / args.subtype, subs[args.subtype], f"{ENTITY_DIR}/{args.subtype}"
+    title = args.title or name
+    date = today().isoformat()
+    base = {"title": title, "type": kind, "created": date, "updated": date}
+    if args.subtype:
+        base["subtype"] = args.subtype
+    if template:
+        fm_lines, body = split_frontmatter(template.read_text(encoding="utf-8"))
+        out, seen = [], set()
+        for raw in fm_lines:
+            if raw[:1] not in (" ", "\t") and ":" in raw and not raw.lstrip().startswith("#"):
+                k, v = raw.split(":", 1)
+                k = k.strip()
+                seen.add(k)
+                v = f" {base[k]}" if k in base else (" " + v.split(" #")[0].strip() if v.strip() else "")
+                out.append(f"{k}:{v}".rstrip() if v.strip() else f"{k}:")
+            elif raw.lstrip().startswith("#"):
+                continue
+            else:
+                out.append(raw)
+        out = [f"{k}: {v}" for k, v in base.items() if k not in seen] + out
+        body = body.replace("{title}", title).replace("{date}", date).lstrip("\n")
+    else:
+        out = [f"{k}: {v}" for k, v in base.items()] + ["tags: []"]
+        if kind == "source":
+            out.append("raw: ")
+        body = SKELETONS[kind].format(title=title, date=date)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.md"
+    path.write_text("---\n" + "\n".join(out) + "\n---\n\n" + body.rstrip() + "\n", encoding="utf-8")
+    summary = f" — {args.summary}" if args.summary else ""
+    _index_insert(wiki, section, f"- [[{name}]]{summary}")
+    _log(wiki, "create", f"{section}/{name}", [f"file: {path.relative_to(wiki)}"])
+    print(path.relative_to(wiki))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# init
+
+INDEX_SECTIONS = {
+    "zh": [("档案", "entities"), ("知识", "concepts"), ("对比", "comparisons"), ("问答", "queries"), ("资料摘要", "sources")],
+    "en": [("Records", "entities"), ("Knowledge", "concepts"), ("Comparisons", "comparisons"),
+           ("Questions", "queries"), ("Sources", "sources")],
+}
+
+
+def cmd_init(wiki: Path, args) -> int:
+    if (wiki / "SCHEMA.md").exists():
+        print(f"{wiki} already has SCHEMA.md; refusing to overwrite", file=sys.stderr)
+        return 1
+    lang = args.lang if args.lang in INDEX_SECTIONS else "en"
+    wiki.mkdir(parents=True, exist_ok=True)
+    for d in PAGE_DIRS + ("raw",):
+        (wiki / d).mkdir(exist_ok=True)
+    if args.inbox:
+        (wiki / args.inbox).mkdir(exist_ok=True)
+    date = today().isoformat()
+    tpl = SKILL_DIR / "references" / "schema-template.md"
+    body = ""
+    if tpl.exists():
+        m = re.search(r"<!-- BEGIN SCHEMA -->\n(.*?)<!-- END SCHEMA -->", tpl.read_text(encoding="utf-8"), re.S)
+        body = m.group(1) if m else ""
+    settings = (f"---\nmanaged_by: {PRODUCT}\nrequires_skill: {TOOL_VERSION}\nlanguage: {lang}\n"
+                f"inbox_dir: {args.inbox or ''}\ncreated: {date}\nupdated: {date}\n---\n\n")
+    (wiki / "SCHEMA.md").write_text(settings + (body or "# Wiki rules\n\nFill in from the init interview.\n"),
+                                    encoding="utf-8")
+    title = "目录" if lang == "zh" else "Index"
+    idx = [f"# {title}", "", "> " + ("每页一行：[[名字]] — 一句话。查询先读这里。" if lang == "zh"
+                                       else "One line per page: [[name]] — one sentence. Read this first.")]
+    for label, sec in INDEX_SECTIONS[lang]:
+        idx += ["", f"## {label} <!-- section: {sec} -->"]
+    (wiki / "index.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
+    (wiki / "log.md").write_text(("# 日志\n" if lang == "zh" else "# Log\n"), encoding="utf-8")
+    # log.md is append-only: two clones appending at once must merge by keeping both sides, not conflict
+    ga = wiki / ".gitattributes"
+    if not ga.exists() or "log.md" not in ga.read_text(encoding="utf-8"):
+        with ga.open("a", encoding="utf-8") as f:
+            f.write("log.md merge=union\n")
+    _log(wiki, "init", "wiki created", [f"{PRODUCT} {TOOL_VERSION}", f"language: {lang}"])
+    guide = "使用说明.md" if lang == "zh" else "GUIDE.md"
+    (wiki / guide).write_text("TODO(init): the agent writes this guide for the user after the interview, "
+                              "from references/user-guide-template.md.\n", encoding="utf-8")
+    if args.git:
+        if subprocess.run(["git", "init", "-q", str(wiki)]).returncode == 0:
+            install_hook(wiki / ".git" / "hooks" / "pre-commit", "pre-commit", force=False)
+    print(f"created {wiki}\nnext: fill SCHEMA.md and {guide} from the interview "
+          f"(references/init-interview.md), then `new` the first page and run `check`.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# inbox
+
+def _git(wiki: Path, *a: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(wiki), "-c", "core.quotePath=false", *a], capture_output=True, text=True)
+
+
+def cmd_inbox(wiki: Path, args) -> int:
+    s = load_settings(wiki)
+    box = str(s["inbox_dir"]).strip().strip("/")
+    if not box:
+        if not args.notify:
+            print("inbox is off for this wiki (set inbox_dir in SCHEMA.md to enable).")
+        return 0
+    review_re = re.compile(rf"^## \[\d{{4}}-\d{{2}}-\d{{2}}\] review \| {re.escape(box)} @([0-9a-f]{{7,40}})", re.M)
+    log = (wiki / "log.md").read_text(encoding="utf-8") if (wiki / "log.md").exists() else ""
+    marks = review_re.findall(log)
+    base = marks[-1] if marks else None
+    if base and _git(wiki, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode != 0:
+        base = None
+    if base:
+        changed = _git(wiki, "diff", "--name-status", base, "HEAD", "--", f"{box}/").stdout.strip()
+    else:
+        changed = "\n".join(f"A\t{f}" for f in _git(wiki, "ls-files", "--", f"{box}/").stdout.splitlines())
+    if not changed:
+        if not args.notify:
+            print(f"no unreviewed changes in {box}/ (last review @{base or 'never'}).")
+        return 0
+    head = _git(wiki, "rev-parse", "--short", "HEAD").stdout.strip()
+    if args.notify:
+        print(f"[inbox] {box}/ has unreviewed changes:\n{changed}\n\n"
+              f"Follow the skill's references/inbox.md: run `wiki-tool.py inbox` to read them, file what fits, "
+              f"report in four parts (filed / suggest filing / can delete from inbox / questions). {box}/ is "
+              f"read-only for you. Then append to log.md: `## [date] review | {box} @{head}`.")
+        return 0
+    print(f"unreviewed: {base or '(never reviewed)'} -> {head}\n\n{changed}\n")
+    if base:
+        diff = _git(wiki, "diff", base, "HEAD", "--", f"{box}/").stdout
+    else:
+        diff = "\n".join(f"===== {f} =====\n" + (wiki / f).read_text(encoding="utf-8", errors="replace")
+                         for f in _git(wiki, "ls-files", "--", f"{box}/").stdout.splitlines())
+    print(diff[:20000] + ("\n… (truncated; read the files directly)" if len(diff) > 20000 else ""))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# git hooks (self-contained: embed LEAK_CORE, read SCHEMA settings from the committed tree)
+
+HOOK_DRIVER = r'''
+import subprocess, sys
+
+def git(*a):
+    return subprocess.run(["git", "-c", "core.quotePath=false", *a], capture_output=True, text=True)
+
+def settings_from(schema_text):
+    pats, exempt, inbox, key = [], [], "", None
+    global SECRETS_WARN
+    SECRETS_WARN = False
+    if schema_text.startswith("---"):
+        for line in schema_text.splitlines()[1:]:
+            if line.strip() == "---":
+                break
+            if line[:1] in " \t" and line.strip().startswith("- ") and key:
+                (pats if key == "leak_patterns" else exempt if key == "leak_exempt_paths" else []).append(
+                    line.strip()[2:].strip().strip("'\""))
+            elif ":" in line:
+                key, val = (x.strip() for x in line.split(":", 1))
+                if key == "inbox_dir":
+                    inbox = val.split(" #")[0].strip().strip("'\"").strip("/")
+                if key == "secrets_policy":
+                    SECRETS_WARN = val.split(" #")[0].strip().strip("'\"").lower() == "warn"
+    return pats, exempt, inbox
+
+TEXT = (".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml", ".env", ".conf", ".ini", ".toml")
+SECRETS_WARN = False
+
+def scan(files, read):
+    """Return (leaks, inbox_touches)."""
+    pats, exempt, inbox = settings_from(read("SCHEMA.md") or "")
+    leaks = touches = 0
+    if PROTECT_INBOX and inbox:
+        for f in files:
+            if f == inbox or f.startswith(inbox + "/"):
+                print(f"[INBOX] {f}: {inbox}/ is the user's manuscript inbox; this checkout may only read it")
+                touches += 1
+    for f in files:
+        if not f.lower().endswith(TEXT) or any(f == e or f.startswith(e.rstrip("/") + "/") for e in exempt):
+            continue
+        for label, prefix in scan_text(read(f) or "", pats):
+            if SECRETS_WARN:
+                print(f"[secret] {f} looks like {label}: {prefix}… (allowed: secrets_policy: warn)")
+            else:
+                print(f"[LEAK] {f} looks like {label}: {prefix}…")
+                leaks += 1
+    return leaks, touches
+
+def main(kind):
+    leaks = touches = 0
+    if kind == "pre-commit":
+        files = git("diff", "--cached", "--name-only", "--diff-filter=ACMRD").stdout.splitlines()
+        leaks, touches = scan(files, lambda f: git("show", f":{f}").stdout if git("cat-file", "-e", f":{f}").returncode == 0 else "")
+    else:
+        for line in sys.stdin:
+            old, new, _ref = line.split()
+            if set(new) == {"0"}:
+                continue
+            rng = [new] if set(old) == {"0"} else [old, new]
+            if len(rng) == 1:
+                files = git("ls-tree", "-r", "--name-only", new).stdout.splitlines()
+            else:
+                files = git("diff", "--name-only", "--diff-filter=ACMR", old, new).stdout.splitlines()
+            l, t = scan(files, lambda f, n=new: git("show", f"{n}:{f}").stdout if git("cat-file", "-e", f"{n}:{f}").returncode == 0 else "")
+            leaks, touches = leaks + l, touches + t
+    if leaks:
+        print("\nRejected: plaintext secrets found. Keep values in a secret store and write a pointer "
+              "(env:NAME, 1password:..., keychain:...) on the page.")
+    if touches:
+        print("\nRejected: changes to the inbox folder. Undo them (git restore --staged <file>) and commit again.")
+    if leaks or touches:
+        sys.exit(1)
+'''
+
+
+def install_hook(target: Path, kind: str, force: bool, protect_inbox: bool = False) -> int:
+    if target.exists() and not force:
+        alt = target.with_name(target.name + ".llm-wiki-ytplus")
+        print(f"{target} already exists; wrote {alt.name} instead. Merge it by hand or rerun with --force "
+              f"(the old hook is then kept as {target.name}.bak).", file=sys.stderr)
+        target = alt
+    elif target.exists():
+        target.rename(target.with_name(target.name + ".bak"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"#!/usr/bin/env python3\n# {kind} hook generated by {PRODUCT} {TOOL_VERSION} wiki-tool.py; "
+                      f"self-contained leak scan.\n{LEAK_CORE}\nPROTECT_INBOX = {protect_inbox!r}\n{HOOK_DRIVER}\n"
+                      f"main({kind!r})\n", encoding="utf-8")
+    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print(f"installed {kind} hook: {target}")
+    return 0
+
+
+def cmd_hook(wiki: Path, args) -> int:
+    if args.bare:
+        return install_hook(Path(args.bare).expanduser() / "hooks" / "pre-receive", "pre-receive", args.force,
+                            args.protect_inbox)
+    if not (wiki / ".git").is_dir():
+        print(f"{wiki} is not a git repository (git init first, or use --bare for a server repo)", file=sys.stderr)
+        return 2
+    return install_hook(wiki / ".git" / "hooks" / "pre-commit", "pre-commit", args.force, args.protect_inbox)
+
+
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="wiki-tool.py", description=f"{PRODUCT} helper")
+    ap.add_argument("--wiki", help="wiki folder (default: $WIKI_PATH, ./ if it has SCHEMA.md, else ~/wiki)")
+    ap.add_argument("--version", action="version", version=f"{PRODUCT} wiki-tool {TOOL_VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="scaffold a new wiki")
+    p.add_argument("--lang", default="en", choices=sorted(INDEX_SECTIONS))
+    p.add_argument("--inbox", default="", help="enable a manuscript inbox with this folder name")
+    p.add_argument("--git", action="store_true", help="git init and install the pre-commit leak hook")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("new", help="create a page and register it in index/log")
+    p.add_argument("kind", choices=sorted(KIND_DIRS))
+    p.add_argument("name")
+    p.add_argument("--subtype", help="declared entity category (entities/<subtype>/)")
+    p.add_argument("--title")
+    p.add_argument("--summary", help="one sentence for index.md")
+    p.set_defaults(func=cmd_new)
+
+    p = sub.add_parser("check", help="mechanical lint")
+    p.add_argument("--leak-only", action="store_true", help="only the plaintext-secret scan")
+    p.add_argument("--strict", action="store_true", help="warnings also fail")
+    p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("inbox", help="unreviewed changes in the manuscript inbox")
+    p.add_argument("--notify", action="store_true", help="print a task message only when there are changes")
+    p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser("hook", help="git hooks")
+    p.add_argument("action", choices=["install"])
+    p.add_argument("--bare", help="install pre-receive into this bare repository instead")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--protect-inbox", action="store_true",
+                   help="also reject changes to the inbox folder (install in the agent's checkout)")
+    p.set_defaults(func=cmd_hook)
+
+    args = ap.parse_args()
+    wiki = find_wiki(args.wiki)
+    if args.cmd not in ("init", "hook") and not wiki.exists():
+        print(f"wiki folder not found: {wiki}", file=sys.stderr)
+        return 2
+    return args.func(wiki, args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,67 @@
+# Git, hooks and wikis on servers
+
+"The wiki is just a git repo of markdown files." Git gives history, so pages never need to keep
+old versions, and lets several machines or agents share one wiki.
+
+## One central remote, every machine a peer
+
+Put the wiki in one hosted repository (Forgejo, Gitea, GitLab, GitHub — private if it holds
+anything internal) and give every machine its own clone. Machines never push to each other:
+pushing into another machine's working copy couples them, and a dirty working copy there blocks
+everyone. Protect the main branch on the server: no force pushes, no deletion.
+
+Two different situations, two different protections:
+
+| Situation | Risk | Protection |
+|---|---|---|
+| Several sessions on one machine, one clone | a later write overwrites an earlier one; simultaneous commits hit git's lock | re-read the page right before editing; commit right after; retry a failed commit |
+| Sessions on different machines, separate clones | edits must be merged; the same line edited twice conflicts | pull before writing, push right after; on conflict keep both sides' newer values per the update rules, ask if unclear; never force-push |
+
+## Hooks
+
+```bash
+python3 <skill>/scripts/wiki-tool.py --wiki <path> hook install            # pre-commit in the wiki
+python3 <skill>/scripts/wiki-tool.py hook install --bare /srv/repos/wiki.git # pre-receive on a server
+```
+
+Hosted services usually do not allow custom server hooks; then install the pre-commit hook in
+every clone. Add `--protect-inbox` in the agent's clone so it can never commit changes to the
+user's inbox folder (do not use it in the user's own clone). A local hook can be skipped with
+`git commit --no-verify` — never do that.
+
+The generated hook is self-contained: it embeds the leak scan and reads `leak_patterns` /
+`leak_exempt_paths` from the `SCHEMA.md` being committed, so it keeps working on a server where the
+skill is not installed. An existing hook is never overwritten silently: the new one is written
+beside it as `<hook>.llm-wiki-ytplus` unless `--force` (which keeps the old one as `.bak`).
+
+`log.md` is append-only, so two clones appending at the same time would conflict on every
+concurrent write. `init` writes `.gitattributes` with `log.md merge=union`: git then keeps both
+sides' lines automatically. Add that line to existing wikis too.
+
+## When a push is rejected
+
+A non-fast-forward rejection means another clone wrote first: pull, re-read the pages you touched,
+re-apply your change, push again. If SCHEMA's `requires_skill` is newer than your skill, read but
+do not write.
+
+## The wiki lives on a server, the human on a laptop
+
+Decide how the human reads it before scaffolding.
+
+| Channel | Setup | Trade-off |
+|---|---|---|
+| Git + local editor (default) | bare repo on the server; `git clone ssh://…` on the laptop | versioned, nothing exposed publicly |
+| SFTP / sshfs | point a file client at the wiki folder | no history, easy to overwrite each other |
+| Browser editor | filebrowser / code-server on the server | needs a port and authentication |
+| Agent only | the human asks, the agent edits | slow for bulk reading |
+
+Check what you are on: `echo $DISPLAY` (empty on servers), `ls /.dockerenv` (container),
+`findmnt -T "$WIKI"` (shows the host-side path behind a bind mount — the path the human needs).
+
+Containers write as their own uid. If the host user cannot read the repo, grant access with ACLs
+(`setfacl -R -m u:<user>:rwx …` plus `-d` for defaults), not `chown`, which breaks the agent's
+writes.
+
+Give clone commands with the target in a variable (`export VPS="user@host"; git clone
+"ssh://$VPS/path/wiki.git"`): a credential-shaped URL written into a file can be masked by secret
+scrubbers and then fails for the user.

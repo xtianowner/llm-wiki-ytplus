@@ -1,0 +1,58 @@
+# User guide template
+
+Every wiki gets a guide for its human: `使用说明.md` (zh) or `GUIDE.md` (en), written after the
+interview in the user's language, with **their** categories and **their** examples — never the
+generic text below verbatim. Keep it to one screen or two. Update it whenever categories, fields
+or sensitive rules change, and mention the update in your reply.
+
+## User-facing names
+
+Folders keep their English names (shared with Karpathy's pattern, Obsidian plugins and other
+agents). When talking to the user, always use these names with the path in parentheses.
+
+| Path | zh | en | One line |
+|---|---|---|---|
+| `SCHEMA.md` | 本库规则 | Rules | how this wiki records things |
+| `index.md` | 目录 | Index | one line per page; start here |
+| `log.md` | 日志 | Log | what changed and when |
+| `entities/` | 档案 | Records | one real, specific thing per page, with its current state |
+| `entities/<folder>/` | 档案类别 | Record category | a kind of record the user asked to track, with fixed fields |
+| `_template.md` | 字段样板 | Field template | the fields every page of that category has |
+| `concepts/` | 知识 | Knowledge | how things work, how to do things |
+| `comparisons/` | 对比 | Comparisons | side-by-side analyses |
+| `queries/` | 问答 | Q&A | answers worth keeping |
+| `sources/` | 资料摘要 | Source notes | one summary per material handed in |
+| `raw/` | 原件 | Originals | the materials themselves, never edited |
+| `overview.md` | 总览 | Overview | one-page summary (optional) |
+| inbox folder | 手稿区 | Inbox | where the user writes freely (optional) |
+
+## The guide — four sections
+
+### 1. What is in your wiki
+
+The table above, only the parts this wiki has, examples replaced by the user's own things
+("Records › VPS: hk01, jp02 …"). Explain the difference that confuses people most: a record is
+one specific thing ("the server hk01"); knowledge is how something works ("how to debug a blocked
+VPS").
+
+### 2. What you say, and where it goes
+
+| You say / do | It goes to |
+|---|---|
+| "hk01 changed its IP" | Records › VPS › hk01, field "IP" |
+| "I bought a new VPS" | Records › VPS › a new page, plus one line in the Index |
+| "Note down this WireGuard pitfall" | Knowledge › a new page |
+| hand in an email or a contract | Originals + Source notes + every affected record |
+| ask "which VPS is cheapest" | answered directly; kept under Comparisons if worth it |
+| "track cloud accounts too from now on" | Rules gets a new category, Records gets a new folder (confirmed with you first) |
+
+Rewrite every row with the user's categories.
+
+### 3. How to look things up
+
+Ask the agent. Or open the folder in Obsidian (or any editor) and start from the Index. Fields at
+the top of record pages can be turned into tables with the Dataview plugin.
+
+### 4. What never goes in
+
+The masked and pointer-only fields of this wiki, and where the real values live instead.

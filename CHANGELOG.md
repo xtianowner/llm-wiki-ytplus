@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0 — 2026-11-30
+
+First release.
+
+- `SKILL.md` (≤5KB) and references: init interview, schema template, ingest / query / lint, sensitive data, git and a central remote, user-guide template, manuscript inbox, storage-backend choice, claim-by-claim comparison with Karpathy's LLM Wiki.
+- Record categories with field templates (`@required`, `@mask`, `@ref`, `@verified`); categories only from what the user names; unknown values written as `待确认` / `?` instead of guessed.
+- `scripts/wiki-tool.py`: `init`, `new`, `check`, `inbox`, `hook install` (self-contained pre-commit / pre-receive leak scan, `--protect-inbox`), `secrets_policy: block | warn`, `log.md` union merge.
+- `examples/personal-it`: sample wiki and `it-tool.py` (inventory, renewals, SSH config).
+- `install.py`: install / update / uninstall into Claude Code, Codex, Hermes or any skills folder; optional modules; keeps the user's edits and additions.
+- Tests: end-to-end suite for the tool, the example pack and the installer.

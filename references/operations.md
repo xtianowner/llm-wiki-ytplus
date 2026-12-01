@@ -1,0 +1,117 @@
+# Operations: ingest, query, lint
+
+The three operations are Karpathy's; additions are marked **(ytplus)**.
+
+## Page anatomy
+
+```markdown
+---
+title: hk01                 # display name, any language
+type: entity                # entity | concept | comparison | query | source
+subtype: vps                # entities in a declared category only
+created: 2026-11-30
+updated: 2026-11-30
+tags: []
+<template fields>           # flat key: value / key: [a, b]
+contested: true             # knowledge pages with an open dispute only
+---
+# Title
+
+<body sections>
+
+## Change log
+- 2026-11-30 renew_at 2026-03-14 → 2027-03-14 (source: user, in chat)
+
+## Related
+- [[other-page]]
+```
+
+- File name = unique name across the whole wiki; links are `[[file-name]]`.
+- `index.md`: one line per page, `- [[name]] — one sentence`, under the section whose heading
+  carries `<!-- section: entities/<folder> -->` (or `entities`, `concepts`, …). A few volatile
+  values (next hearing, renewal date, status) may ride along for scanning, as the gist allows —
+  but the page is the source: change both in the same edit, and confirm from the page before
+  telling the user a value they will act on.
+- `log.md`: append only, `## [YYYY-MM-DD] action | title` + one or two lines; actions are
+  `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`. Read it with
+  `grep "^## \[" log.md | tail`, never whole.
+
+## Ingest
+
+1. Put the original into `raw/` (never modify it). Images go to `raw/assets/`; read the text
+   first, then look at images separately when they matter.
+2. Discuss the key points with the user — one at a time or batched, as SCHEMA "Import mode" says.
+   Batch and scheduled runs may skip the discussion.
+3. Search `index.md` and the wiki for pages that already cover what the source mentions.
+4. Write one summary page in `sources/`; update every affected entity and knowledge page
+   (one source often touches 10–15 pages); new pages link to at least two existing ones.
+5. Update `index.md`; log `## [date] ingest | <source title>` listing the files touched.
+6. Tell the user what changed and where (see "Reporting").
+
+**Conversation is a source too (ytplus).** "hk01 is renewed until March" → change the field,
+add a Change log line (date, old → new, `source: user, in chat`), log one line. No summary page.
+
+## Updating what is already there (ytplus)
+
+- **Entity fields: one fact, one place, replace.** The fact lives only on its own page; other
+  pages link to it. A changed value replaces the old one; the old value survives as one Change log
+  line.
+- **Knowledge pages hold the current conclusion.** For new material decide which case it is:
+  - *supplement* — merge into the text, no old version kept;
+  - *supersede* — a newer source clearly replaces the claim: rewrite to the new conclusion, one
+    Change log line with the source link;
+  - *dispute* — two credible sources disagree and you cannot decide: keep both, one line each with
+    its source, set `contested: true`, ask the user. Once decided, collapse to one conclusion and
+    keep the losing claim as one Change log line.
+- Details stay in `sources/` and `raw/`; knowledge pages link there. History lives in git, not on
+  the page. Split pages over the line limit and keep an entry on the original.
+- **Retiring something:** mark it retired, then search the whole wiki for its name, IP, number,
+  domain and fix every mention. No leftover sentences about what was removed.
+
+## Query
+
+1. Read `index.md` to find the pages; for large wikis also search the files (or a search tool such
+   as qmd once the index outgrows its budget). Field values come from the pages themselves.
+2. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
+   form can be prose, a table, a chart, slides — whatever fits.
+3. File answers worth keeping (a comparison, an analysis, a connection) into `comparisons/` or
+   `queries/`; do not file simple lookups.
+4. Log one line.
+
+**The wiki is the current state.** Use what you read without asking the user to re-confirm it;
+the update rules exist to keep that true. It holds current values only: for "which IP did this use
+last week?" look at the page's history (`git log -p -- <page>`) or the user's backups, and never
+present a current value as a past one.
+
+## When your own work changes reality
+
+Deploying, migrating, renewing, retiring — if a task you carried out changed something the wiki
+records, update the record in the same task and remove claims it superseded. Do not leave it for
+"later".
+
+## Lint
+
+When the user asks, or on a schedule. Log `## [date] lint | N issues`.
+
+- Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
+  budget, category count, stale `@verified` dates, overdue `contested`, orphans, long pages.
+- Semantic (you): contradictions between pages, claims superseded by newer sources, important
+  concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
+  suggest new questions and sources.
+
+## Before and after every write
+
+- **Re-read the page right before editing** — another session or agent may have changed it. After
+  the edit, confirm their newer values (versions, dates, hashes) are still there.
+- Bump `updated`; new page → index line; log line; `check` passes; commit and push if the wiki is a
+  git repo.
+
+## Reporting
+
+Every reply after a write says where things went, using the user-facing names from the user
+guide plus the path:
+
+> Recorded in **Records › VPS › hk01**, field "renew_at": 2026-03-14 → 2027-03-14
+> (`entities/vps/hk01.md`)
+
+List every page when several changed.
