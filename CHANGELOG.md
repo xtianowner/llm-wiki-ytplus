@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-01
+
+- README rewritten (English / 简体中文): centred header, badges, symmetric language switch, half the length.
+- `LICENSE` is plain MIT so GitHub recognises it; Hermes Agent notice moved to `THIRD_PARTY_NOTICES.md`.
+- Added `CONTRIBUTING.md`.
+- README: tested `npx skills add` usage (one `-a` per tool).
+- No behaviour change for existing wikis.
+
 ## 0.1.0 — 2026-11-30
 
 First release.

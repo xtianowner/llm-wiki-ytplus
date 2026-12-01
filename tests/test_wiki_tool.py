@@ -3,6 +3,7 @@ every command. Stdlib only: `python3 -m unittest discover -s tests`."""
 
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -248,7 +249,7 @@ class WikiToolTest(unittest.TestCase):
 
     def test_requires_newer_skill(self):
         schema = self.wiki / "SCHEMA.md"
-        schema.write_text(schema.read_text(encoding="utf-8").replace("requires_skill: 0.1.0", "requires_skill: 9.0.0"),
+        schema.write_text(re.sub(r"requires_skill: \S+", "requires_skill: 9.0.0", schema.read_text(encoding="utf-8")),
                           encoding="utf-8")
         rc, out = run(self.wiki, "check")
         self.assertEqual(rc, 1)
