@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.4"
+TOOL_VERSION = "0.1.5"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -161,6 +161,24 @@ def parse_template(path: Path) -> dict:
         flags = set(re.findall(r"@(\w+)", rest.split(" #", 1)[1])) if " #" in rest else set()
         fields[k.strip()] = flags
     return fields
+
+
+def tag_table(schema_text: str):
+    """Tags listed under the SCHEMA heading marked `<!-- tag-taxonomy -->`, one per line as
+    "- `tag` — purpose". None when the wiki has no tag table."""
+    lines = schema_text.splitlines()
+    head = next((i for i, l in enumerate(lines) if l.startswith("#") and "<!-- tag-taxonomy -->" in l), None)
+    if head is None:
+        return None
+    level = len(lines[head]) - len(lines[head].lstrip("#"))
+    tags = set()
+    for l in lines[head + 1:]:
+        if l.startswith("#") and len(l) - len(l.lstrip("#")) <= level:
+            break
+        m = re.match(r"\s*[-*]\s*`([^`]+)`", l)
+        if m:
+            tags.add(m.group(1).strip())
+    return tags
 
 
 def read_page(path: Path):
@@ -347,6 +365,24 @@ def cmd_check(wiki: Path, args) -> int:
         if n > s["page_max_lines"]:
             add("warn", "size", f"{rel(p)} has {n} lines (> {s['page_max_lines']}); split it, keep an entry on this page")
 
+    # --- tag audit (Hermes llm-wiki practice: a tag table in SCHEMA; every tag used must be in it)
+    table = tag_table((wiki / "SCHEMA.md").read_text(encoding="utf-8")) if (wiki / "SCHEMA.md").exists() else None
+    used: dict = {}
+    category_words = {w for sub in subs for w in (sub, sub.rstrip("s"), sub[:-3] + "y" if sub.endswith("ies") else sub)}
+    for p in pages:
+        fm, _, _ = read_page(p)
+        tags = fm.get("tags") if isinstance(fm.get("tags"), list) else []
+        for tag in tags:
+            used.setdefault(tag, []).append(p.stem)
+            if tag.lower() in category_words:
+                add("warn", "tag", f"{rel(p)} tag `{tag}` repeats its category; tags are for themes across categories")
+            elif table is not None and tag not in table:
+                add("warn", "tag", f"{rel(p)} tag `{tag}` is not in SCHEMA's tag table; use a listed tag or add it there first")
+    if table is None and used:
+        once = sum(1 for v in used.values() if len(v) == 1)
+        add("warn", "tag", f"no tag table in SCHEMA.md ({len(used)} tags in use, {once} used once); add a "
+                           "`## … <!-- tag-taxonomy -->` section listing 10–20 tags")
+
     # --- links, index, orphans
     root_index = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
     subs_idx = section_indexes(wiki)
@@ -425,7 +461,7 @@ def cmd_check(wiki: Path, args) -> int:
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
     order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index",
-             "owner", "secret", "budget", "subtype", "contested", "stale", "unknown", "orphan", "size", "guide"]
+             "owner", "secret", "budget", "subtype", "tag", "contested", "stale", "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
     for sev, tag, msg in issues:
         print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")

@@ -28,7 +28,8 @@ python3 <skill>/scripts/wiki-tool.py --wiki <path> init --lang zh|en [--inbox <f
 
 Then:
 
-1. Fill `SCHEMA.md` from the answers (see `schema-template.md`).
+1. Fill `SCHEMA.md` from the answers (see `schema-template.md`), including a short tag table drawn
+   from the user's examples: themes that cut across categories, not the category names.
 2. For each declared category: create `entities/<folder>/_template.md` with flagged fields, and an
    index section `## <label> <!-- section: entities/<folder> -->`.
 3. Write the user guide (`使用说明.md` / `GUIDE.md`) from `user-guide-template.md`, using the

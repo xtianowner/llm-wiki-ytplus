@@ -45,6 +45,15 @@ leak_patterns:
 
 一份一份导入，每份先讨论要点。
 
+## 标签表 <!-- tag-taxonomy -->
+
+标签只标跨类别的主题，不重复档案类别（不打 vps、email 这类）。页面上用的标签必须先列在这里。
+
+- `proxy` — 跑代理、翻墙线路的机器或服务
+- `dev` — 开发、测试用途
+- `network` — 组网、隧道、连通性问题
+- `billing` — 涉及续费、扣费、套餐
+
 ## 本地备注
 
 - 扩展脚本：`examples/personal-it/scripts/it-tool.py`（机器清单 / 到期提醒 / 生成 SSH 配置）。

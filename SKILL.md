@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
-version: 0.1.4
+version: 0.1.5
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -41,6 +41,7 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 - **Record fields: one fact, one place, replace;** old value → one Change log line with its source.
   Summary pages (project record, overview) hold conclusions + links; dates, prices, to-dos live on one page.
 - Index line: `- [[name]] — one short sentence`; don't repeat page fields (status, owner).
+- Tags only from SCHEMA's tag table (add there first); themes across categories, never a category name.
 - **Knowledge pages: current conclusion only.** Supplement → merge; supersede → rewrite + one log
   line; dispute → keep both claims with sources, `contested: true`, ask the user.
 - **Categories come only from the user.** Never infer or propose one. The user asking to track a

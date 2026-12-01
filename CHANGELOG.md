@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 — 2026-12-01
+
+- **Tag table, following Hermes `llm-wiki`.** `SCHEMA.md` gets a section whose heading carries `<!-- tag-taxonomy -->`, one line per tag (`` - `proxy` — purpose ``); a page's tags must come from it, and a new tag is added there first. Karpathy's gist only mentions tags as Dataview frontmatter; the table is Hermes' rule against tag sprawl.
+- `check` audits tags: tags outside the table, tags that repeat a category (`vps` on a page in `entities/vps/`), and — when no table exists yet — how many tags are in use and how many are used once. Warnings only, as in Hermes.
+- Templates, interview, user guide and the personal-IT example carry a tag table.
+- Existing wikis: `check` will ask for a tag table; write one from the tags already in use, merging near-duplicates.
+
 ## 0.1.4 — 2026-12-01
 
 - **Size limits now follow published practice and count lines, not bytes.** The old 3KB index / 6KB entry budgets were our own and far too tight for Chinese (3 bytes per character): a 36-page wiki hit them. New defaults: split an index section past **50 entries** and the index past **200 entries** (Hermes `llm-wiki`); keep `SCHEMA.md` under **200 lines** (Anthropic's guidance for always-loaded instruction files). Settings `index_max_entries`, `section_max_entries`, `schema_max_lines` replace `index_budget_kb` / `edit_budget_kb`.

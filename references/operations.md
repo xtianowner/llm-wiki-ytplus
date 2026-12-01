@@ -11,7 +11,7 @@ type: entity                # entity | concept | comparison | query | source
 subtype: vps                # entities in a declared category only
 created: 2026-11-30
 updated: 2026-11-30
-tags: []
+tags: []                    # from SCHEMA's tag table
 <template fields>           # flat key: value / key: [a, b]
 contested: true             # knowledge pages with an open dispute only
 ---
@@ -45,6 +45,12 @@ contested: true             # knowledge pages with an open dispute only
   daily recordings, a big record category). A section index past 200 entries: split the category
   into subfolders or add a search tool (qmd, a small script) as the gist suggests.
   `index merge <section>` undoes a split.
+- **Tags** (Hermes `llm-wiki` practice): a page's `tags` come only from the tag table in
+  `SCHEMA.md` (heading marked `<!-- tag-taxonomy -->`, one line per tag with its purpose). Need a
+  new one → add it to the table first, then use it, and mention it in your reply. Tags mark themes
+  that cut across categories (`proxy` on a VPS, an account and a knowledge page); never repeat the
+  category the folder already gives (`vps`, `project`). Folders say what a page is, tags what it is
+  about, links which page it relates to. Renaming or merging a tag used on 10+ pages: ask first.
 - `log.md`: append only, `## [YYYY-MM-DD] action | title` + one or two lines; actions are
   `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`. Read it with
   `grep "^## \[" log.md | tail`, never whole.
@@ -108,7 +114,7 @@ records, update the record in the same task and remove claims it superseded. Do 
 When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
-  index and SCHEMA size, category count, stale `@verified` dates, overdue `contested`, orphans, long pages.
+  index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages.
 - Semantic (you): contradictions between pages, claims superseded by newer sources, important
   concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
   suggest new questions and sources.

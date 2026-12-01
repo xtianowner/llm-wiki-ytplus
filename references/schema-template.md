@@ -77,6 +77,13 @@ folders, page moves or renames, naming rules, more than 10 pages at once.
 
 <one source at a time with discussion | batch with a summary at the end>
 
+## Tags <!-- tag-taxonomy -->
+
+Tags mark themes that cut across categories; never repeat a category name. Every tag on a page
+must be listed here; add a tag here before using it. 10–20 is plenty.
+
+- `<tag>` — <what it marks>
+
 ## Local notes
 
 <anything else specific to this wiki; dated>

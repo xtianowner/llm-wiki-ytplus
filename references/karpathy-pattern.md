@@ -33,7 +33,10 @@ a checklist, not a replacement.
 3. **Several agents, one wiki**: re-read before editing, verify after.
 4. **Structure changes need a yes**: the concrete form of "co-evolve the schema with the user".
 5. **Optional manuscript inbox**: a raw folder the human writes in freely; the agent only reads.
-6. **A user guide** in every wiki, and replies that always say where things were recorded.
+6. **A tag table, taken from Hermes `llm-wiki`.** The gist only mentions tags in passing (Dataview
+   over frontmatter). Hermes lists 10–20 tags in the schema and lints for tags outside it; this
+   skill does the same and also flags tags that repeat a category.
+7. **A user guide** in every wiki, and replies that always say where things were recorded.
 
 ## Deliberate differences
 

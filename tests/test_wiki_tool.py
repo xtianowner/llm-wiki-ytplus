@@ -314,6 +314,43 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(self.wiki, "check")
         self.assertIn("SCHEMA.md has", out)
 
+    def tag_page(self, name, tags):
+        run(self.wiki, "new", "concept", name)
+        page = self.wiki / "concepts" / f"{name}.md"
+        page.write_text(page.read_text(encoding="utf-8").replace("tags: []", f"tags: [{', '.join(tags)}]"),
+                        encoding="utf-8")
+
+    def set_tag_table(self, tags):
+        schema = self.wiki / "SCHEMA.md"
+        text = schema.read_text(encoding="utf-8")
+        head = text.index("## Tags <!-- tag-taxonomy -->")
+        end = text.index("\n## ", head + 1)
+        table = "## Tags <!-- tag-taxonomy -->\n\n" + "\n".join(f"- `{t}` — purpose" for t in tags) + "\n"
+        schema.write_text(text[:head] + table + text[end:], encoding="utf-8")
+
+    def test_tag_audit_against_table(self):
+        self.set_tag_table(["proxy", "billing"])
+        self.tag_page("alpha", ["proxy", "gpu"])
+        rc, out = run(self.wiki, "check")
+        self.assertIn("concepts/alpha.md tag `gpu` is not in SCHEMA's tag table", out)
+        self.assertNotIn("tag `proxy`", out)
+        self.assertEqual(rc, 0, out)                 # warnings only, like Hermes' lint
+
+    def test_tag_repeating_category(self):
+        (self.wiki / "entities" / "vps").mkdir(parents=True, exist_ok=True)
+        (self.wiki / "entities" / "vps" / "_template.md").write_text(VPS_TEMPLATE, encoding="utf-8")
+        self.set_tag_table(["vps", "proxy"])
+        self.tag_page("beta", ["vps"])
+        rc, out = run(self.wiki, "check")
+        self.assertIn("tag `vps` repeats its category", out)
+
+    def test_no_tag_table(self):
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace(" <!-- tag-taxonomy -->", ""), encoding="utf-8")
+        self.tag_page("gamma", ["a", "b"])
+        rc, out = run(self.wiki, "check")
+        self.assertIn("no tag table in SCHEMA.md (2 tags in use, 2 used once)", out)
+
     def test_category_without_template(self):
         (self.wiki / "entities" / "email").mkdir()
         rc, out = run(self.wiki, "check")

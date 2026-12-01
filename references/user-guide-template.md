@@ -16,6 +16,7 @@ agents). When talking to the user, always use these names with the path in paren
 | `index.md` | 目录 | Index | one line per page; start here |
 | `<folder>/_index.md` | 分目录 | Section index | a long section's full list, linked from the index |
 | `log.md` | 日志 | Log | what changed and when |
+| `tags:` | 标签 | Tags | themes across categories (e.g. everything about proxies), listed in the Rules |
 | `entities/` | 档案 | Records | one real, specific thing per page, with its current state |
 | `entities/<folder>/` | 档案类别 | Record category | a kind of record the user asked to track, with fixed fields |
 | `_template.md` | 字段样板 | Field template | the fields every page of that category has |
@@ -58,7 +59,8 @@ Rewrite every row with the user's categories.
 ### 3. How to look things up
 
 Ask the agent. Or open the folder in Obsidian (or any editor) and start from the Index. Fields at
-the top of record pages can be turned into tables with the Dataview plugin.
+the top of record pages can be turned into tables with the Dataview plugin; tags group pages by
+theme (Obsidian's tag pane, or ask "everything tagged proxy").
 
 ### 4. What never goes in
 
