@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — 2026-12-02
+
+- **Fix: the first page of a new category no longer titles its index section with a folder path.** In an index that lists each category in its own section (and has no plain `entities` section), `new` used to append `## entities/people`. It now takes the category name from the `SCHEMA.md` category table (`| People | `entities/people/` | …`), falls back to the built-in name of a top-level section or the folder name, and places the new section after its sibling sections instead of at the end of the index.
+- Existing wikis: rename any `## entities/...` heading in `index.md` to its category name; the `<!-- section: … -->` marker stays.
+
 ## 0.1.5 — 2026-12-01
 
 - **Tag table, following Hermes `llm-wiki`.** `SCHEMA.md` gets a section whose heading carries `<!-- tag-taxonomy -->`, one line per tag (`` - `proxy` — purpose ``); a page's tags must come from it, and a new tag is added there first. Karpathy's gist only mentions tags as Dataview frontmatter; the table is Hermes' rule against tag sprawl.

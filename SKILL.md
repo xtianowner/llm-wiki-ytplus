@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
-version: 0.1.5
+version: 0.1.6
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]

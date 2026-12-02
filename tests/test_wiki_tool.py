@@ -116,6 +116,36 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(self.wiki, "check")
         self.assertEqual(rc, 0, out)
 
+    def test_new_first_page_of_category_titles_section_with_category_name(self):
+        # an index with one section per category and no plain `entities` section
+        idx = self.wiki / "index.md"
+        idx.write_text(idx.read_text(encoding="utf-8").replace(
+            "## 档案 <!-- section: entities -->", "## 主机 <!-- section: entities/hosts -->\n- [[hk01]] — 香港机"),
+            encoding="utf-8")
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8") + textwrap.dedent("""
+            | 类别 | 文件夹 | 一页是什么 |
+            |---|---|---|
+            | 人物 | `entities/people/` | 一个人 |
+            """), encoding="utf-8")
+        d = self.wiki / "entities" / "people"
+        d.mkdir(parents=True)
+        (d / "_template.md").write_text("---\ntitle: \"\"\ntype: entity\n---\n# {title}\n", encoding="utf-8")
+        rc, out = run(self.wiki, "new", "entity", "zhang-san", "--subtype", "people", "--summary", "朋友")
+        self.assertEqual(rc, 0, out)
+        text = idx.read_text(encoding="utf-8")
+        self.assertIn("## 人物 <!-- section: entities/people -->\n- [[zhang-san]] — 朋友", text)
+        self.assertNotIn("## entities/people", text)
+        # placed right after the other record sections, not at the end of the index
+        self.assertLess(text.index("entities/people"), text.index("<!-- section: concepts -->"))
+        # a category missing from SCHEMA's table falls back to its folder name, never a path
+        d2 = self.wiki / "entities" / "pets"
+        d2.mkdir()
+        (d2 / "_template.md").write_text("---\ntitle: \"\"\ntype: entity\n---\n# {title}\n", encoding="utf-8")
+        rc, out = run(self.wiki, "new", "entity", "mimi", "--subtype", "pets")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("## pets <!-- section: entities/pets -->", idx.read_text(encoding="utf-8"))
+
     def test_new_refuses_undeclared_category_and_duplicates(self):
         rc, out = run(self.wiki, "new", "entity", "gmail-main", "--subtype", "email")
         self.assertEqual(rc, 1)

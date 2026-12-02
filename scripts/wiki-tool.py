@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.5"
+TOOL_VERSION = "0.1.6"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -481,6 +481,21 @@ def _insert_sorted(lines: list, start: int, end: int, line: str) -> None:
     lines.insert(pos, line)
 
 
+def _section_label(wiki: Path, section: str) -> str:
+    """Heading for a new index section: the category name SCHEMA's category table gives the folder
+    (`| 人物 | `entities/people/` | …`), else the built-in name of a top-level section, else the folder name."""
+    schema = wiki / "SCHEMA.md"
+    if schema.exists():
+        for l in schema.read_text(encoding="utf-8").splitlines():
+            cells = [c.strip() for c in l.strip().strip("|").split("|")] if l.lstrip().startswith("|") else []
+            if len(cells) > 1 and any(c.strip("`").strip("/") == section for c in cells[1:]):
+                if cells[0] and not cells[0].startswith("<") and set(cells[0]) - set("-: "):
+                    return cells[0]
+    lang = load_settings(wiki).get("language", "en")
+    builtin = dict((sec, label) for label, sec in INDEX_SECTIONS.get(lang, INDEX_SECTIONS["en"]))
+    return builtin.get(section, section.split("/")[-1])
+
+
 def _index_insert(wiki: Path, section: str, line: str) -> None:
     sub = wiki / section / SECTION_INDEX
     if sub.exists():  # the section was split: its lines live in the section index
@@ -496,8 +511,18 @@ def _index_insert(wiki: Path, section: str, line: str) -> None:
     if "/" in section:
         marks.append(f"<!-- section: {section.split('/')[0]} -->")
     head = next((i for mk in marks for i, l in enumerate(lines) if l.startswith("## ") and mk in l), None)
-    if head is None:
-        lines += ["", f"## {section} <!-- section: {section} -->", line]
+    if head is None:  # first page of a new section: title it with the category name, next to its siblings
+        new = ["", f"## {_section_label(wiki, section)} <!-- section: {section} -->", line]
+        top = section.split("/")[0]
+        sib = [i for i, l in enumerate(lines) if l.startswith("## ")
+               and re.search(rf"<!-- section: {re.escape(top)}(/[^>]*)? -->", l)]
+        if sib:
+            end = next((j for j in range(sib[-1] + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+            while end > sib[-1] + 1 and not lines[end - 1].strip():
+                end -= 1
+            lines[end:end] = new
+        else:
+            lines += new
     else:
         end = next((j for j in range(head + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
         _insert_sorted(lines, head + 1, end, line)
