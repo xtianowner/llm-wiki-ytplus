@@ -1,7 +1,8 @@
 # Starting a new wiki: the interview
 
 Run this when the target folder has no `SCHEMA.md`. Ask one or two questions at a time, at most
-ten in total, in the user's language. Skip questions the user already answered.
+ten in total, in the user's language. Skip questions the user already answered. When the user says
+they will add more ("details below", "下面补充"), wait for it before building.
 
 ## Questions
 
@@ -22,9 +23,21 @@ ten in total, in the user's language. Skip questions the user already answered.
 
 ## Building it
 
+**Where and what name.** The folder is a stable place in the user's home: `~/wiki-<name>`
+(Windows: `C:\Users\<user>\wiki-<name>`). Never build it inside your own session, temp or output
+folder — the next session starts somewhere else and would not find it. `<name>` is what the user
+gave; if they gave none, or pasted a placeholder such as `wiki-<your name>`, use their GitHub
+username (or login name) and say so. Use the same name for the remote repository.
+
 ```bash
 python3 <skill>/scripts/wiki-tool.py --wiki <path> init --lang zh|en [--inbox <folder>] [--git]
+python3 <skill>/scripts/wiki-tool.py where     # run from another folder: must print <path>
 ```
+
+`init` registers the folder as this machine's default wiki, so later sessions find it from any
+folder. If the user wants it online or on several computers: create a **private** repository
+(GitHub, Forgejo…), push, and check that it arrived (`git ls-remote origin` shows the branch)
+before telling the user it is online.
 
 Then:
 
@@ -36,6 +49,23 @@ Then:
    user's real categories and examples.
 4. Create the first real page from one of the user's examples (`wiki-tool.py new entity <name>
    --subtype <folder> --summary "..."`), fill it, run `check`, and show the user where it landed.
+
+## Telling the user
+
+End the setup with a short plain report in the user's language. Most users are not developers:
+no SSH, push, branch, hook or "credential scan" unless they ask. Five lines, filled with real values:
+
+```text
+知识库建好了，名字叫 wiki-<name>。
+· 网上：<https://github.com/<user>/wiki-<name>>（私有，只有你能看）
+· 这台电脑：<C:\Users\<user>\wiki-<name>>，以后在任何对话里我都会自动用它
+· 以后直接跟我说：「记一下……」「查一下……」「把这份文件收进知识库」
+· 换一台电脑：在那台电脑上跟 AI 说「把我 GitHub 上的 wiki-<name> 知识库下载到这台电脑，设成默认知识库」
+```
+
+Add one more line only if something is missing ("还差：你想长期记录哪些东西，告诉我就补上"), or if
+something failed — then say in plain words what did not work and the one thing the user should do.
+Point to the user guide (`使用说明.md` / `GUIDE.md`) for the rest.
 
 ## Rules
 

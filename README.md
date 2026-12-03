@@ -47,6 +47,8 @@ cd llm-wiki-ytplus && python3 install.py      # into every Claude Code / Codex /
 
 Then tell your agent "**start a wiki**". It asks a few questions — which kinds of things to track ("VPS, email accounts, phone numbers"), what is sensitive, whether several machines share it — and writes the rules, field templates and a user guide, then builds a first real page with you.
 
+The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
+
 More options: `python3 install.py --help` (pick tools, add the example pack, rename). Or `npx skills add xtianowner/llm-wiki-ytplus -g -a claude-code -a codex` (installs the whole repository, ~260KB).
 
 ## Two parts only: records and knowledge

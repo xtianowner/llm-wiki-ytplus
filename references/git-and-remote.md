@@ -17,6 +17,20 @@ Two different situations, two different protections:
 | Several sessions on one machine, one clone | a later write overwrites an earlier one; simultaneous commits hit git's lock | re-read the page right before editing; commit right after; retry a failed commit |
 | Sessions on different machines, separate clones | edits must be merged; the same line edited twice conflicts | pull before writing, push right after; on conflict keep both sides' newer values per the update rules, ask if unclear; never force-push |
 
+## Another computer
+
+Clone into the same kind of stable folder (`~/wiki-<name>`), then make it that machine's default:
+
+```bash
+git clone <remote> ~/wiki-<name>
+python3 <skill>/scripts/wiki-tool.py --wiki ~/wiki-<name> register
+python3 <skill>/scripts/wiki-tool.py --wiki ~/wiki-<name> hook install
+```
+
+The user only needs to say "download my wiki-<name> from GitHub to this computer and make it the
+default"; you do the rest. If git cannot reach the remote yet (no login on this machine), say so
+plainly and walk them through signing in, rather than printing SSH key instructions.
+
 ## Hooks
 
 ```bash

@@ -62,6 +62,10 @@ def set_fields(path: Path, **fields):
 class WikiToolTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        # every test gets its own home, so `init` never registers a test wiki in the real ~/.llm-wiki-ytplus
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        GIT_ENV["HOME"] = GIT_ENV["USERPROFILE"] = str(self.home)
         self.wiki = Path(self.tmp.name) / "wiki"
         rc, out = run(self.wiki, "init", "--lang", "zh", "--inbox", "inbox", "--git")
         self.assertEqual(rc, 0, out)
@@ -479,6 +483,58 @@ class WikiToolTest(unittest.TestCase):
         self.assertIn("inbox is off", out)
         rc, out = run(wiki2, "inbox", "--notify")
         self.assertEqual((rc, out), (0, ""))
+
+    # --- default wiki registration (0.1.7) ---
+
+    def where(self, cwd):
+        p = subprocess.run([sys.executable, str(TOOL), "where"], capture_output=True, text=True,
+                           env=GIT_ENV, cwd=cwd)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_init_registers_first_wiki(self):
+        reg = self.home / ".llm-wiki-ytplus" / "default_wiki"
+        self.assertEqual(Path(reg.read_text(encoding="utf-8").strip()), self.wiki.resolve())
+        elsewhere = Path(self.tmp.name) / "elsewhere"
+        elsewhere.mkdir()
+        rc, out = self.where(elsewhere)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(str(self.wiki.resolve()), out)
+        self.assertIn("registered default", out)
+
+    def test_second_init_keeps_default_and_register_switches(self):
+        wiki2 = Path(self.tmp.name) / "wiki2"
+        rc, out = run(wiki2, "init")
+        self.assertIn("still", out)
+        reg = self.home / ".llm-wiki-ytplus" / "default_wiki"
+        self.assertEqual(Path(reg.read_text(encoding="utf-8").strip()), self.wiki.resolve())
+        rc, out = run(wiki2, "register")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(Path(reg.read_text(encoding="utf-8").strip()), wiki2.resolve())
+
+    def test_register_refuses_non_wiki_and_where_reports_missing(self):
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        rc, out = run(empty, "register")
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing", out)
+        rc, out = run(empty, "where")
+        self.assertEqual(rc, 2)
+        self.assertIn("no SCHEMA.md", out)
+
+    def test_wiki_path_env_beats_registry(self):
+        other = Path(self.tmp.name) / "other"
+        run(other, "init")
+        env = {**GIT_ENV, "WIKI_PATH": str(other)}
+        p = subprocess.run([sys.executable, str(TOOL), "where"], capture_output=True, text=True, env=env,
+                           cwd=self.tmp.name)
+        self.assertIn(str(other.resolve()), p.stdout)
+        self.assertIn("$WIKI_PATH", p.stdout)
+
+    def test_session_folder_warning(self):
+        sess = Path(self.tmp.name) / "Codex" / "2026-12-03" / "task" / "outputs" / "wiki-x"
+        rc, out = run(sess, "init")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("session or temporary folder", out)
 
 
 if __name__ == "__main__":

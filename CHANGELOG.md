@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.7 — 2026-12-03
+
+Found in real use: a non-developer asked Codex (on Windows) to create a wiki. Codex built it inside its own per-session output folder, so the next session would not have found it, named the repository after a placeholder, and ended with a report full of SSH and push jargon.
+
+- **The machine remembers its default wiki.** `init` registers the new wiki in `~/.llm-wiki-ytplus/default_wiki` (unless another wiki is already registered); every later session finds it from any folder. Lookup order: `--wiki`, `$WIKI_PATH`, the current folder if it has `SCHEMA.md`, the registered default, `~/wiki`.
+- New commands: `wiki-tool.py where` (which wiki is used and why) and `wiki-tool.py register` (make a clone the default on another machine). `init` and `register` warn when the folder looks like a session, temp or output folder.
+- Setup guidance (`references/init-interview.md`): a stable folder `~/wiki-<name>`; a placeholder or missing name becomes `wiki-<GitHub username>`; wait when the user says more details follow; check the push arrived before saying the wiki is online; end with a five-line plain report (online link, folder, what to say, other computers). SKILL.md: talk in the user's words, no git jargon unless they use it.
+- `references/git-and-remote.md`: setting up another computer. User guide template: a fifth section on where the wiki lives and other computers.
+- Existing wikis: run `wiki-tool.py --wiki <path> register` once on each machine (optional when `$WIKI_PATH` or `~/wiki` already points at it).
+
 ## 0.1.6 — 2026-12-02
 
 - **Fix: the first page of a new category no longer titles its index section with a folder path.** In an index that lists each category in its own section (and has no plain `entities` section), `new` used to append `## entities/people`. It now takes the category name from the `SCHEMA.md` category table (`| People | `entities/people/` | …`), falls back to the built-in name of a top-level section or the folder name, and places the new section after its sibling sections instead of at the end of the index.

@@ -5,7 +5,7 @@ Stdlib only, Python 3.8+. The agent does the writing; this tool scaffolds, creat
 and runs the mechanical half of lint (the semantic half is the agent's job).
 
 Wiki location: --wiki PATH, else $WIKI_PATH, else the current directory if it holds
-SCHEMA.md, else ~/wiki.
+SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), else ~/wiki.
 
     wiki-tool.py init [--lang zh|en] [--inbox DIR] [--git]
     wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S]
@@ -13,6 +13,8 @@ SCHEMA.md, else ~/wiki.
     wiki-tool.py inbox [--notify]
     wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
+    wiki-tool.py where                          # which wiki this resolves to, and why
+    wiki-tool.py register                       # make --wiki (or ./) the default wiki on this machine
 
 Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
 """
@@ -28,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.6"
+TOOL_VERSION = "0.1.7"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -190,14 +192,50 @@ def read_page(path: Path):
 # ---------------------------------------------------------------------------
 # Wiki context
 
-def find_wiki(arg: str | None) -> Path:
+def registry_file() -> Path:
+    """Where the machine's default wiki is remembered, so a new agent session in any folder finds it."""
+    return Path.home() / ".llm-wiki-ytplus" / "default_wiki"
+
+
+def registered_wiki() -> Path | None:
+    f = registry_file()
+    if not f.exists():
+        return None
+    line = f.read_text(encoding="utf-8").strip()
+    return Path(line).expanduser().resolve() if line else None
+
+
+def locate_wiki(arg: str | None) -> tuple[Path, str]:
     if arg:
-        return Path(arg).expanduser().resolve()
+        return Path(arg).expanduser().resolve(), "--wiki"
     if os.environ.get("WIKI_PATH"):
-        return Path(os.environ["WIKI_PATH"]).expanduser().resolve()
+        return Path(os.environ["WIKI_PATH"]).expanduser().resolve(), "$WIKI_PATH"
     if (Path.cwd() / "SCHEMA.md").exists():
-        return Path.cwd().resolve()
-    return (Path.home() / "wiki").resolve()
+        return Path.cwd().resolve(), "current folder"
+    reg = registered_wiki()
+    if reg is not None and (reg / "SCHEMA.md").exists():
+        return reg, f"registered default ({registry_file()})"
+    return (Path.home() / "wiki").resolve(), "fallback ~/wiki"
+
+
+def find_wiki(arg: str | None) -> Path:
+    return locate_wiki(arg)[0]
+
+
+# Folders that belong to one agent session or to the system's temp area: a wiki left there is
+# lost to the next session. Matched against the path as text, case-insensitively.
+_SESSION_PATH_RE = re.compile(
+    r"(^|[\\/])(tmp|temp|outputs?|sessions?|worktrees?)([\\/]|$)|[\\/]20\d\d-\d\d-\d\d[\\/]", re.I)
+
+
+def looks_like_session_folder(path: Path) -> bool:
+    return bool(_SESSION_PATH_RE.search(str(path)))
+
+
+def register_wiki(wiki: Path) -> None:
+    f = registry_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(str(wiki) + "\n", encoding="utf-8")
 
 
 def load_settings(wiki: Path) -> dict:
@@ -724,8 +762,39 @@ def cmd_init(wiki: Path, args) -> int:
     if args.git:
         if subprocess.run(["git", "init", "-q", str(wiki)]).returncode == 0:
             install_hook(wiki / ".git" / "hooks" / "pre-commit", "pre-commit", force=False)
-    print(f"created {wiki}\nnext: fill SCHEMA.md and {guide} from the interview "
+    print(f"created {wiki}")
+    if looks_like_session_folder(wiki):
+        print(f"warning: {wiki} looks like a session or temporary folder; the next session will not find "
+              f"it there. Move it to a stable folder such as ~/wiki-<name> and run `register`.")
+    reg = registered_wiki()
+    if reg is None or not (reg / "SCHEMA.md").exists():
+        register_wiki(wiki)
+        print(f"registered as this machine's default wiki ({registry_file()})")
+    elif reg != wiki:
+        print(f"note: the default wiki on this machine is still {reg}; run `register` to switch.")
+    print(f"next: fill SCHEMA.md and {guide} from the interview "
           f"(references/init-interview.md), then `new` the first page and run `check`.")
+    return 0
+
+
+def cmd_where(wiki: Path, args) -> int:
+    wiki, source = locate_wiki(args.wiki)
+    state = "ok" if (wiki / "SCHEMA.md").exists() else "no SCHEMA.md here (not a wiki yet)"
+    print(f"wiki: {wiki}\nfrom: {source}\nstate: {state}")
+    reg = registered_wiki()
+    print(f"registered default: {reg if reg else 'none'}")
+    return 0 if state == "ok" else 2
+
+
+def cmd_register(wiki: Path, args) -> int:
+    if not (wiki / "SCHEMA.md").exists():
+        print(f"{wiki} has no SCHEMA.md; refusing to register a folder that is not a wiki", file=sys.stderr)
+        return 1
+    if looks_like_session_folder(wiki):
+        print(f"warning: {wiki} looks like a session or temporary folder; prefer a stable folder "
+              f"such as ~/wiki-<name>.")
+    register_wiki(wiki)
+    print(f"registered {wiki} as this machine's default wiki ({registry_file()})")
     return 0
 
 
@@ -883,7 +952,8 @@ def cmd_hook(wiki: Path, args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="wiki-tool.py", description=f"{PRODUCT} helper")
-    ap.add_argument("--wiki", help="wiki folder (default: $WIKI_PATH, ./ if it has SCHEMA.md, else ~/wiki)")
+    ap.add_argument("--wiki", help="wiki folder (default: $WIKI_PATH, ./ if it has SCHEMA.md, "
+                                   "the registered default, else ~/wiki)")
     ap.add_argument("--version", action="version", version=f"{PRODUCT} wiki-tool {TOOL_VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -923,9 +993,15 @@ def main() -> int:
                    help="also reject changes to the inbox folder (install in the agent's checkout)")
     p.set_defaults(func=cmd_hook)
 
+    p = sub.add_parser("where", help="show which wiki is used and why")
+    p.set_defaults(func=cmd_where)
+
+    p = sub.add_parser("register", help="make this wiki the default on this machine")
+    p.set_defaults(func=cmd_register)
+
     args = ap.parse_args()
     wiki = find_wiki(args.wiki)
-    if args.cmd not in ("init", "hook") and not wiki.exists():
+    if args.cmd not in ("init", "hook", "where") and not wiki.exists():
         print(f"wiki folder not found: {wiki}", file=sys.stderr)
         return 2
     return args.func(wiki, args)

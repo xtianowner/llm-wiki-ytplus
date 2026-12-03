@@ -28,7 +28,7 @@ agents). When talking to the user, always use these names with the path in paren
 | `overview.md` | 总览 | Overview | one-page summary (optional) |
 | inbox folder | 手稿区 | Inbox | where the user writes freely (optional) |
 
-## The guide — four sections
+## The guide — five sections
 
 ### 1. What is in your wiki
 
@@ -65,3 +65,9 @@ theme (Obsidian's tag pane, or ask "everything tagged proxy").
 ### 4. What never goes in
 
 The masked and pointer-only fields of this wiki, and where the real values live instead.
+
+### 5. Where it lives, and other computers
+
+Where the folder is on this computer and where it is online (a link), in plain words. How to use it
+on another computer: one sentence to say to the AI there ("download my wiki-<name> from GitHub to
+this computer and make it the default"). No git commands here — the AI runs them.

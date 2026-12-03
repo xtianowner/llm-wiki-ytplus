@@ -47,6 +47,8 @@ cd llm-wiki-ytplus && python3 install.py      # 装到本机找得到的 Claude 
 
 然后跟 agent 说「**帮我建个知识库**」。它会先问你几个问题：要统一记录哪几类东西（比如「VPS、邮箱、手机号」）、哪些信息敏感、要不要多台机器同步。问完就生成本库规则、字段样板和使用说明，再用你给的一个真实例子建出第一页。
 
+建好的库放在你用户目录下的 `wiki-<名字>` 文件夹，并登记为这台电脑的默认知识库，以后开任何新对话都找得到。换一台电脑时，跟那台电脑上的 AI 说一句：「把我 GitHub 上的 wiki-<名字> 知识库下载到这台电脑，设成默认知识库。」
+
 其它装法：`python3 install.py --help` 可以挑工具、加示例包、改名；也可以用 `npx skills add xtianowner/llm-wiki-ytplus -g -a claude-code -a codex`（会装整个仓库，约 260KB）。
 
 ## 库里只有两个板块：档案和知识

@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
-version: 0.1.6
+version: 0.1.7
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -16,8 +16,11 @@ metadata:
 Karpathy's pattern: you write and maintain the wiki; the user curates sources, asks, decides.
 Plus: record categories with fixed fields, so facts the user tracks stay current.
 
-**Where:** wiki = `$WIKI_PATH`, else the folder with `SCHEMA.md`, else `~/wiki`.
-Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|inbox|hook`.
+**Where:** wiki = `$WIKI_PATH`, else the folder with `SCHEMA.md`, else the machine's registered
+default, else `~/wiki`; `wiki-tool.py where` says which and why. A new wiki goes in a stable folder
+in the user's home (`~/wiki-<name>`), never in an agent's session, temp or output folder; `init`
+registers it, and a clone on another machine runs `register`.
+Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|inbox|index|hook|where|register`.
 No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 
 ## Read by task
@@ -57,6 +60,10 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 3. `check` passes; commit and push if git.
 4. Reply with where it went, user-facing name + path:
    "Records › VPS › hk01, field renew_at (`entities/vps/hk01.md`)".
+
+Talk in the user's words. Most users are not developers: no git, SSH, branch, push or hook jargon
+unless they use it first; say what they can now do, and what to say next. Setting up a new wiki
+ends with the plain report in `references/init-interview.md` § Telling the user.
 
 Your own work changed something the wiki records (deploy, migrate, retire) → update it in the same
 task. Ask first (unless the user just asked for it): new/renamed/merged categories or folders, moving or
