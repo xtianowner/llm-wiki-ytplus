@@ -15,6 +15,8 @@ TOOL = Path(__file__).resolve().parent.parent / "scripts" / "wiki-tool.py"
 GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 GIT_ENV.pop("WIKI_PATH", None)
+for _k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):   # never let a test write into the real agent config
+    GIT_ENV.pop(_k, None)
 
 VPS_TEMPLATE = textwrap.dedent("""\
     ---
@@ -483,6 +485,55 @@ class WikiToolTest(unittest.TestCase):
         self.assertIn("inbox is off", out)
         rc, out = run(wiki2, "inbox", "--notify")
         self.assertEqual((rc, out), (0, ""))
+
+    # --- agent pointers (0.1.8) ---
+
+    def test_register_writes_pointer_into_every_present_agent_and_is_idempotent(self):
+        (self.home / ".claude").mkdir()
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex" / "AGENTS.md").write_text("# mine\n\nkeep this line\n", encoding="utf-8")
+        rc, out = run(self.wiki, "register")
+        self.assertEqual(rc, 0, out)
+        claude = (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        codex = (self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
+        for text in (claude, codex):
+            self.assertIn(str(self.wiki.resolve()), text)
+            self.assertIn("Never say you do not know before you have searched", text)
+            self.assertEqual(text.count("BEGIN llm-wiki-ytplus pointer"), 1)
+        self.assertTrue(codex.startswith("# mine\n\nkeep this line\n"))
+        self.assertFalse((self.home / ".gemini").exists())          # absent tools are not created
+        rc, out = run(self.wiki, "register")
+        self.assertIn("already there", out)
+        self.assertEqual((self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"), codex)
+
+    def test_pointer_follows_default_wiki_start_pages_and_dangling_link(self):
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / "CLAUDE.md").symlink_to(self.home / ".claude" / "real.md")   # target missing
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("\n---\n", "\nagent_start_pages: [concepts/now.md]\n---\n", 1), encoding="utf-8")
+        rc, out = run(self.wiki, "register")
+        self.assertEqual(rc, 0, out)
+        text = (self.home / ".claude" / "real.md").read_text(encoding="utf-8")
+        self.assertIn("`concepts/now.md`", text)
+        wiki2 = Path(self.tmp.name) / "wiki2"
+        run(wiki2, "init")
+        rc, out = run(wiki2, "register")
+        text = (self.home / ".claude" / "real.md").read_text(encoding="utf-8")
+        self.assertIn(str(wiki2.resolve()), text)
+        self.assertNotIn(f"`{self.wiki.resolve()}`", text)
+        self.assertEqual(text.count("BEGIN llm-wiki-ytplus pointer"), 1)
+
+    def test_check_warns_when_an_agent_has_no_pointer_and_no_agents_flag(self):
+        rc, out = run(self.wiki, "register", "--no-agents")
+        (self.home / ".codex").mkdir()
+        rc, out = run(self.wiki, "check")
+        self.assertIn("[agents]", out)
+        other = self.home / "tool" / "RULES.md"
+        other.parent.mkdir()
+        rc, out = run(self.wiki, "register", "--agent-file", str(other))
+        self.assertIn(str(self.wiki.resolve()), other.read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("[agents]", out)
 
     # --- default wiki registration (0.1.7) ---
 

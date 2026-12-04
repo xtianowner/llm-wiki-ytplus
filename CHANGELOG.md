@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.8 — 2026-12-04
+
+Found in real use: the user asked a fresh session what a colleague had said in a meeting. The answer was in three wiki pages, and the agent said it did not know. Nothing had told that session the wiki existed: a skill is loaded only when its trigger matches, and "what did X say" did not match. Karpathy keeps the schema in `CLAUDE.md` / `AGENTS.md`, the file every session loads; moving the schema into the wiki lost that.
+
+- **`register` and `init` point every agent tool at the wiki.** They write a short block into each tool's always-loaded instruction file — Claude Code `CLAUDE.md` (both `$CLAUDE_CONFIG_DIR` and `~/.claude` when they differ), Codex `AGENTS.md`, Gemini CLI `GEMINI.md` — saying where the wiki is and to search it before answering about the user's people, projects and past events. The block sits between markers, is replaced on rerun, and follows the default wiki when it changes. Only tools whose home folder exists are touched.
+- `register --agent-file <path>` adds any other tool's instruction file and remembers it; `register --no-agents` leaves all of them alone.
+- `check` warns `[agents]` when the default wiki's pointer is missing or outdated in a tool on the machine, so a tool installed later is noticed. `where` lists the state per tool.
+- New optional setting `agent_start_pages`: pages the pointer tells every session to read first.
+- The skill's trigger now covers questions about anything the wiki may hold.
+- Existing wikis: run `wiki-tool.py --wiki <path> register` once on each machine.
+
 ## 0.1.7 — 2026-12-03
 
 Found in real use: a non-developer asked Codex (on Windows) to create a wiki. Codex built it inside its own per-session output folder, so the next session would not have found it, named the repository after a placeholder, and ended with a report full of SSH and push jargon.

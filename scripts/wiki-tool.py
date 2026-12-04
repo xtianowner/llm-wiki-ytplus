@@ -30,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.7"
+TOOL_VERSION = "0.1.8"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -56,6 +56,7 @@ DEFAULTS = {
     "verified_stale_days": 90,
     "page_max_lines": 200,
     "inbox_dir": "",
+    "agent_start_pages": [],     # pages the pointer in CLAUDE.md / AGENTS.md tells every session to read first
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
     "secrets_policy": "block",
@@ -259,6 +260,112 @@ def load_settings(wiki: Path) -> dict:
     return s
 
 
+# ---------------------------------------------------------------------------
+# Agent pointers: a skill is loaded only when it triggers, so a new session does not know the wiki
+# exists. Karpathy keeps the schema in CLAUDE.md / AGENTS.md, the file every session loads; here the
+# schema lives in the wiki, so `register` leaves a short pointer in that always-loaded file instead.
+
+POINTER_BEGIN = "<!-- BEGIN llm-wiki-ytplus pointer (written by `wiki-tool.py register`; rerun it to update) -->"
+POINTER_END = "<!-- END llm-wiki-ytplus pointer -->"
+_POINTER_RE = re.compile(r"\n*<!-- BEGIN llm-wiki-ytplus pointer.*?<!-- END llm-wiki-ytplus pointer -->\n?", re.S)
+
+
+def extra_agent_files_registry() -> Path:
+    return Path.home() / ".llm-wiki-ytplus" / "agent_files"
+
+
+def agent_files() -> dict:
+    """Instruction files that every session of an agent tool loads. A tool counts as present when its
+    home folder exists; files added by hand with `register --agent-file` are remembered too."""
+    home, env = Path.home(), os.environ
+    known = {
+        "Claude Code": Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "CLAUDE.md",
+        "Codex": Path(env.get("CODEX_HOME") or home / ".codex") / "AGENTS.md",
+        "Gemini CLI": home / ".gemini" / "GEMINI.md",
+    }
+    if env.get("CLAUDE_CONFIG_DIR") and Path(env["CLAUDE_CONFIG_DIR"]).resolve() != (home / ".claude").resolve():
+        known["Claude Code (default folder)"] = home / ".claude" / "CLAUDE.md"   # sessions started without the variable
+    found = {name: f for name, f in known.items() if f.parent.is_dir()}
+    reg = extra_agent_files_registry()
+    if reg.exists():
+        for line in reg.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                found.setdefault(line.strip(), Path(line.strip()).expanduser())
+    return found
+
+
+def pointer_block(wiki: Path) -> str:
+    start = load_settings(wiki).get("agent_start_pages") or []
+    lines = [
+        POINTER_BEGIN,
+        "## The user's knowledge base",
+        "",
+        f"The user keeps a knowledge base (wiki) at `{wiki}`: what they have told agents about their "
+        "people, projects, the things they track, past events and how they like to work.",
+        "",
+        "- Before you answer anything about those (a person, a project, a meeting, what someone said, "
+        "what was decided), search it: read `index.md`, open the pages it points to, and search the "
+        "folder for the name. Never say you do not know before you have searched.",
+    ]
+    if start:
+        lines.append("- At the start of a task for the user, read: " + ", ".join(f"`{p}`" for p in start) + ".")
+    lines += [
+        "- To record or change something there, use the llm-wiki-ytplus skill and read `SCHEMA.md` first.",
+        POINTER_END,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def pointer_state(path: Path, wiki: Path) -> str:
+    """ok | stale | missing"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return "missing"
+    m = _POINTER_RE.search(text)
+    if not m:
+        return "missing"
+    return "ok" if m.group(0).strip() == pointer_block(wiki).strip() else "stale"
+
+
+def write_pointers(wiki: Path, extra: list = ()) -> list:
+    """Write or refresh the pointer in every present agent's instruction file. Returns (name, path, action)."""
+    if extra:
+        reg = extra_agent_files_registry()
+        reg.parent.mkdir(parents=True, exist_ok=True)
+        known = reg.read_text(encoding="utf-8").splitlines() if reg.exists() else []
+        for item in extra:
+            full = str(Path(item).expanduser().resolve())
+            if full not in known:
+                known.append(full)
+        reg.write_text("\n".join(known) + "\n", encoding="utf-8")
+    done, block = [], pointer_block(wiki)
+    for name, path in agent_files().items():
+        state = pointer_state(path, wiki)
+        if state == "ok":
+            done.append((name, path, "already there"))
+            continue
+        try:
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            text = _POINTER_RE.sub("\n", text).rstrip("\n")
+            # a link whose target is gone (os.path.exists is False) is written through, which creates the target
+            target = Path(os.path.realpath(path))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((text + "\n\n" if text else "") + block, encoding="utf-8")
+            done.append((name, path, "updated" if state == "stale" else "added"))
+        except OSError as e:
+            done.append((name, path, f"could not write ({e.strerror})"))
+    return done
+
+
+def report_pointers(done: list) -> None:
+    if not done:
+        print("no agent tool found on this machine (looked for ~/.claude, ~/.codex, ~/.gemini); "
+              "use `register --agent-file <path>` for another tool's instruction file")
+    for name, path, action in done:
+        print(f"pointer {action}: {name} ({path})")
+
+
 def version_tuple(v: str):
     return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3]) or (0,)
 
@@ -342,6 +449,13 @@ def cmd_check(wiki: Path, args) -> int:
         if tag == "LEAK" and secrets_warn:
             sev, tag = "warn", "secret"   # allowed by the user in SCHEMA; still listed
         issues.append((sev, tag, msg))
+
+    if not args.leak_only and registered_wiki() == wiki.resolve():
+        for name, path in agent_files().items():
+            state = pointer_state(path, wiki)
+            if state != "ok":
+                add("warn", "agents", f"{name} ({path}) has {'an outdated' if state == 'stale' else 'no'} pointer to "
+                                      f"this wiki, so its sessions will not look here; run `wiki-tool.py register`")
 
     rel = lambda p: str(p.relative_to(wiki))
     exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
@@ -770,6 +884,7 @@ def cmd_init(wiki: Path, args) -> int:
     if reg is None or not (reg / "SCHEMA.md").exists():
         register_wiki(wiki)
         print(f"registered as this machine's default wiki ({registry_file()})")
+        report_pointers(write_pointers(wiki))
     elif reg != wiki:
         print(f"note: the default wiki on this machine is still {reg}; run `register` to switch.")
     print(f"next: fill SCHEMA.md and {guide} from the interview "
@@ -783,6 +898,9 @@ def cmd_where(wiki: Path, args) -> int:
     print(f"wiki: {wiki}\nfrom: {source}\nstate: {state}")
     reg = registered_wiki()
     print(f"registered default: {reg if reg else 'none'}")
+    if state == "ok":
+        for name, path in agent_files().items():
+            print(f"pointer in {name} ({path}): {pointer_state(path, wiki)}")
     return 0 if state == "ok" else 2
 
 
@@ -795,6 +913,10 @@ def cmd_register(wiki: Path, args) -> int:
               f"such as ~/wiki-<name>.")
     register_wiki(wiki)
     print(f"registered {wiki} as this machine's default wiki ({registry_file()})")
+    if args.no_agents:
+        print("agent instruction files left untouched (--no-agents)")
+    else:
+        report_pointers(write_pointers(wiki, args.agent_file or []))
     return 0
 
 
@@ -996,7 +1118,11 @@ def main() -> int:
     p = sub.add_parser("where", help="show which wiki is used and why")
     p.set_defaults(func=cmd_where)
 
-    p = sub.add_parser("register", help="make this wiki the default on this machine")
+    p = sub.add_parser("register", help="make this wiki the default on this machine and point every "
+                                        "agent tool's instruction file at it")
+    p.add_argument("--agent-file", action="append", metavar="PATH",
+                   help="also write the pointer into this instruction file (a tool not detected); repeatable, remembered")
+    p.add_argument("--no-agents", action="store_true", help="do not touch any agent instruction file")
     p.set_defaults(func=cmd_register)
 
     args = ap.parse_args()

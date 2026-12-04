@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
-description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, ask what the wiki knows, or lint it."
-version: 0.1.7
+description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
+version: 0.1.8
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -20,6 +20,13 @@ Plus: record categories with fixed fields, so facts the user tracks stay current
 default, else `~/wiki`; `wiki-tool.py where` says which and why. A new wiki goes in a stable folder
 in the user's home (`~/wiki-<name>`), never in an agent's session, temp or output folder; `init`
 registers it, and a clone on another machine runs `register`.
+**Every session must know the wiki exists.** A skill loads only when it triggers, so `init` and
+`register` also write a short pointer (where the wiki is; search it before answering about the
+user's people, projects and past events) into each agent tool's always-loaded instruction file:
+Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Gemini CLI `GEMINI.md`. Tell the user which files were
+touched. Another tool, or one installed later: `register --agent-file <path>`, or just rerun
+`register`; `check` warns `[agents]` when a tool on the machine has no pointer. `agent_start_pages`
+in SCHEMA.md lists pages the pointer tells every session to read first.
 Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|inbox|index|hook|where|register`.
 No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 

@@ -31,6 +31,7 @@ So every new task began with re-explaining the same things. This skill adds reco
 - **Several machines and agents**: one central repo, pull before writing; the log merges without conflicts
 - **Cheap to start a task**: a query reads the index first — one line per page, split into section indexes only past 200 entries
 - **Readable for humans**: every wiki gets a user guide, and every write says where it went
+- **Every session knows the wiki exists**: registering a wiki writes a short pointer into the instruction file Claude Code, Codex and Gemini CLI load on every session — where the wiki is, and to search it before answering about your people and projects. Installed a new tool later? Run `register` again
 
 ## Quick start
 
