@@ -115,5 +115,28 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((home / ".hermes").exists())
 
 
+    def test_recommended_skill_already_installed_is_linked_not_downloaded(self):
+        home = Path(self.tmp.name) / "home"
+        skill = home / ".agents" / "skills" / "douyin-open-cli"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: douyin-open-cli\n---\n", encoding="utf-8")
+        binary = home / ".local" / "bin" / "douyin-open-cli"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        env = {"HOME": str(home), "CODEX_HOME": str(home / ".codex")}
+        rc, out = run("--target", str(self.skills), "--with", "douyin-open-cli", "--dry-run", env=env)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("already installed", out)
+        self.assertIn("would link", out)
+        self.assertFalse((self.skills / "douyin-open-cli").exists())
+        rc, out = run("--target", str(self.skills), "--with", "douyin-open-cli", env=env)
+        self.assertEqual(rc, 0, out)
+        link = self.skills / "douyin-open-cli"
+        self.assertTrue(link.is_symlink(), out)
+        self.assertEqual(link.resolve(), skill.resolve())
+        m = json.loads((self.dest / ".install.json").read_text())
+        self.assertEqual(m["modules"], [])    # a recommended skill is not part of this skill's files
+
+
 if __name__ == "__main__":
     unittest.main()

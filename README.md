@@ -37,7 +37,7 @@ So every new task began with re-explaining the same things. This skill adds reco
 
 **Rather not type commands?** Send this to your AI (Claude Code, Codex, …) and it installs everything and starts your wiki:
 
-> Read https://github.com/xtianowner/llm-wiki-ytplus, install this skill, then help me start a wiki.
+> Follow https://raw.githubusercontent.com/xtianowner/llm-wiki-ytplus/main/INSTALL.md to install this skill, then help me start a wiki.
 
 To install yourself: Python 3.8+, standard library only.
 
@@ -49,6 +49,8 @@ cd llm-wiki-ytplus && python3 install.py      # into every Claude Code / Codex /
 Then tell your agent "**start a wiki**". It asks a few questions — which kinds of things to track ("VPS, email accounts, phone numbers"), what is sensitive, whether several machines share it — and writes the rules, field templates and a user guide, then builds a first real page with you.
 
 The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
+
+When a new version is out, the AI tells you at the start of a conversation that uses the wiki, says what is new and asks whether to update: say yes and it installs; say "not now" and it will not ask again that day.
 
 More options: `python3 install.py --help` (pick tools, add the example pack, rename). Or `npx skills add xtianowner/llm-wiki-ytplus -g -a claude-code -a codex` (installs the whole repository, ~260KB).
 
@@ -78,6 +80,7 @@ A wiki is a plain markdown folder; open it in Obsidian or any editor. See the co
 
 - **Secrets**: `wiki-tool.py hook install` adds a git hook — a small script git runs before every commit — that rejects plaintext secrets. A private wiki can set `secrets_policy: warn` to store them anyway. See [sensitive-data](references/sensitive-data.md)
 - **Several machines**: one central git repository, every machine syncs only with it. See [git-and-remote](references/git-and-remote.md)
+- **Recommended skills**: other people's skills we tried in real work and found worth installing next to a wiki, such as Douyin's official CLI (brings your own videos' transcripts into the wiki). Each comes from its publisher's official installer: `python3 install.py --with douyin-open-cli`. The list, how a skill gets on it, and what each one does and touches: [recommended-skills](references/recommended-skills.md)
 - **Make it yours**: rename it, change limits and rules, edit the skill itself; `install.py` backs up your edits on update
 
 ## Credits and license

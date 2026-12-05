@@ -52,7 +52,9 @@ contested: true             # knowledge pages with an open dispute only
   category the folder already gives (`vps`, `project`). Folders say what a page is, tags what it is
   about, links which page it relates to. Renaming or merging a tag used on 10+ pages: ask first.
 - `log.md`: append only, `## [YYYY-MM-DD] action | title` + one or two lines; actions are
-  `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`. Read it with
+  `ingest`, `create`, `update`, `query`, `lint`, `review`, `archive`, in English whatever the wiki's
+  language, so `grep` finds them. One entry per change: `new` writes a `create` entry, titled with
+  `--log "<what, from where>"`; do not add another for the same change. Read it with
   `grep "^## \[" log.md | tail`, never whole.
 
 ## Ingest

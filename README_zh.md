@@ -37,7 +37,7 @@
 
 **不想敲命令？**把这句话发给你的 AI（Claude Code、Codex 等），它会自己装好并帮你建库：
 
-> 请阅读 https://github.com/xtianowner/llm-wiki-ytplus ，帮我安装这个 skill，然后帮我建一个知识库。
+> 请按 https://raw.githubusercontent.com/xtianowner/llm-wiki-ytplus/main/INSTALL.md 的步骤，帮我安装这个 skill，然后帮我建一个知识库。
 
 自己装的话，需要 Python 3.8 以上，无第三方依赖：
 
@@ -49,6 +49,8 @@ cd llm-wiki-ytplus && python3 install.py      # 装到本机找得到的 Claude 
 然后跟 agent 说「**帮我建个知识库**」。它会先问你几个问题：要统一记录哪几类东西（比如「VPS、邮箱、手机号」）、哪些信息敏感、要不要多台机器同步。问完就生成本库规则、字段样板和使用说明，再用你给的一个真实例子建出第一页。
 
 建好的库放在你用户目录下的 `wiki-<名字>` 文件夹，并登记为这台电脑的默认知识库，以后开任何新对话都找得到。换一台电脑时，跟那台电脑上的 AI 说一句：「把我 GitHub 上的 wiki-<名字> 知识库下载到这台电脑，设成默认知识库。」
+
+以后出了新版本，AI 会在用到知识库的对话开头告诉你新版有什么变化，问你要不要更新：说「更新」就装好，说「先不」当天就不再问。
 
 其它装法：`python3 install.py --help` 可以挑工具、加示例包、改名；也可以用 `npx skills add xtianowner/llm-wiki-ytplus -g -a claude-code -a codex`（会装整个仓库，约 260KB）。
 
@@ -78,6 +80,7 @@ cd llm-wiki-ytplus && python3 install.py      # 装到本机找得到的 Claude 
 
 - **敏感信息**：`wiki-tool.py hook install` 装一个 git 钩子，也就是每次提交前自动跑的一小段检查脚本，发现明文密钥就拒绝提交。只有你能看的私有库，可以设 `secrets_policy: warn` 允许直接存密钥。详见 [sensitive-data](references/sensitive-data.md)
 - **多台机器**：库放进一个中心 git 仓库，每台机器只和它同步，机器之间不直接推。详见 [git-and-remote](references/git-and-remote.md)
+- **精选 skill**：我们在实际使用里试过、觉得值得和知识库一起装的别家 skill，比如抖音官方命令行（把你自己视频的文字稿收进库里）。都用发布方自己的官方安装程序安装，`python3 install.py --with douyin-open-cli`。清单、入选标准、每个能做什么和会动到什么，见 [recommended-skills](references/recommended-skills.md)
 - **改成适合你的样子**：安装名、各种上限、敏感规则都能改，skill 本身也欢迎改。更新时 `install.py` 会先备份你改过的文件
 
 ## 出处与许可

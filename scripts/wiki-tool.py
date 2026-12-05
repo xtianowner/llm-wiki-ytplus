@@ -8,13 +8,14 @@ Wiki location: --wiki PATH, else $WIKI_PATH, else the current directory if it ho
 SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), else ~/wiki.
 
     wiki-tool.py init [--lang zh|en] [--inbox DIR] [--git]
-    wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S]
+    wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S] [--log L]
     wiki-tool.py check [--leak-only] [--strict]
     wiki-tool.py inbox [--notify]
     wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
     wiki-tool.py where                          # which wiki this resolves to, and why
     wiki-tool.py register                       # make --wiki (or ./) the default wiki on this machine
+    wiki-tool.py update [--check]               # is there a newer release of this skill? install it
 
 Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
 """
@@ -30,9 +31,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.8"
+TOOL_VERSION = "0.1.9"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
+REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
 
 ENTITY_DIR = "entities"
 KIND_DIRS = {"entity": ENTITY_DIR, "concept": "concepts", "comparison": "comparisons",
@@ -438,6 +440,144 @@ def as_date(v):
 
 
 # ---------------------------------------------------------------------------
+# update: is there a newer release? (checked at most once a day; offline never blocks anything)
+
+def _update_cache() -> Path:
+    return registry_file().parent / "latest_release.json"
+
+
+def _read_update_cache() -> dict:
+    import json
+    try:
+        return json.loads(_update_cache().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_update_cache(c: dict) -> None:
+    import json
+    try:
+        _update_cache().parent.mkdir(parents=True, exist_ok=True)
+        _update_cache().write_text(json.dumps(c, ensure_ascii=False) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def release_notes(body: str) -> list:
+    """The bold lead of each changelog bullet: what is new, in a few short lines."""
+    out = []
+    for m in re.finditer(r"^- \*\*(.+?)\*\*", body or "", re.M):
+        out.append(m.group(1).replace("`", "").strip())
+    return out[:5]
+
+
+def latest_release(cached: bool) -> str | None:
+    return release_info(cached).get("latest")
+
+
+def release_info(cached: bool) -> dict:
+    """{"latest": "0.2.0", "notes": [...]} from the latest GitHub release; {} when unknown."""
+    if os.environ.get("LLM_WIKI_YTPLUS_NO_UPDATE_CHECK"):
+        return {}
+    import json
+    c = _read_update_cache()
+    if cached and c.get("checked") == today().isoformat():
+        return c
+    import urllib.request
+    c.update(checked=today().isoformat(), latest=None, notes=[])
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": PRODUCT})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.loads(r.read(262144).decode("utf-8"))
+        c["latest"] = str(data.get("tag_name", "")).lstrip("v") or None
+        c["notes"] = release_notes(str(data.get("body") or ""))
+    except Exception:
+        pass   # offline, rate-limited, blocked: try again tomorrow
+    _write_update_cache(c)
+    return c
+
+
+def cmd_update(wiki: Path, args) -> int:
+    if args.quiet:
+        return update_notice()
+    info = release_info(cached=False)
+    latest = info.get("latest")
+    if not latest:
+        print(f"could not reach GitHub ({REPO}); this is {PRODUCT} {TOOL_VERSION}. Try again later.")
+        return 1
+    if version_tuple(latest) <= version_tuple(TOOL_VERSION):
+        print(f"{PRODUCT} {TOOL_VERSION} is up to date (latest release: {latest}).")
+        return 0
+    print(f"{PRODUCT} {latest} is out (this is {TOOL_VERSION}): https://github.com/{REPO}/releases")
+    for n in info.get("notes") or []:
+        print(f"  - {n}")
+    import json
+    manifest = SKILL_DIR / ".install.json"
+    if (SKILL_DIR / ".git").exists():
+        how = ["git", "-C", str(SKILL_DIR), "pull", "--ff-only"]
+    elif manifest.exists():
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        how = "install.py"
+    else:
+        print(f"this copy ({SKILL_DIR}) was not installed by install.py or git; reinstall it the way it was "
+              "installed (e.g. `npx skills add` again).")
+        return 1
+    if args.check:
+        print("run `wiki-tool.py update` to install it" + (" (git pull)" if how != "install.py" else ""))
+        return 0
+    sys.stdout.flush()
+    if how != "install.py":
+        rc = subprocess.run(how).returncode
+        if rc == 0:
+            print(AFTER_UPDATE)
+        return rc
+    import shutil
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / PRODUCT
+        r = subprocess.run(["git", "clone", "--depth", "1", "--branch", f"v{latest}",
+                            f"https://github.com/{REPO}.git", str(src)])
+        if r.returncode != 0 or not (src / "install.py").exists():
+            print("download failed; nothing changed", file=sys.stderr)
+            return 1
+        cmd = [sys.executable, str(src / "install.py"), "--target", str(SKILL_DIR.parent),
+               "--name", str(m.get("name") or SKILL_DIR.name)]
+        for mod in m.get("modules") or []:
+            cmd += ["--with", mod]
+        rc = subprocess.run(cmd).returncode
+        if rc == 0:
+            print(AFTER_UPDATE)
+        return rc
+
+
+AFTER_UPDATE = ("updated. Sessions already open keep the old instructions; the new version applies in new "
+                "conversations. Tell the user that, and what is new, in their words.")
+
+
+def update_notice() -> int:
+    """For the start of a session: one short message when a newer release is out, at most once a day per
+    version, so a user who said "not now" is not asked again until tomorrow. Silent otherwise."""
+    info = release_info(cached=True)
+    latest = info.get("latest")
+    if not latest or version_tuple(latest) <= version_tuple(TOOL_VERSION):
+        return 0
+    told = f"{latest}@{today().isoformat()}"
+    c = _read_update_cache()
+    if c.get("told") == told:
+        return 0
+    print(f"{PRODUCT} {latest} is out (this is {TOOL_VERSION}).")
+    for n in info.get("notes") or []:
+        print(f"  - {n}")
+    print("Tell the user in one or two plain sentences, in their language, what is new, and ask whether to "
+          "update now (`wiki-tool.py update`, about a minute). If they say not now, carry on; you will not "
+          "be told again today.")
+    c["told"] = told
+    _write_update_cache(c)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # check
 
 def cmd_check(wiki: Path, args) -> int:
@@ -461,7 +601,11 @@ def cmd_check(wiki: Path, args) -> int:
     exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
                    for x in s["leak_exempt_paths"])
 
-    # --- leaks: every text file, raw/ and inbox included
+    # --- leaks: every text file, raw/ and inbox included. When the user allows secrets (warn), the
+    # originals in raw/ and the inbox are never edited anyway, so they are counted in one line
+    # instead of listed one by one (a chat archive can hold dozens and bury the warnings that matter).
+    originals = tuple(d.rstrip("/") + "/" for d in ("raw", str(s["inbox_dir"] or "")) if d)
+    allowed_in_originals: dict = {}
     for p in sorted(wiki.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in TEXT_EXT or ".git" in p.relative_to(wiki).parts:
             continue
@@ -469,7 +613,14 @@ def cmd_check(wiki: Path, args) -> int:
         if exempt and (r.startswith(exempt) or r in exempt):
             continue
         for label, prefix in scan_text(p.read_text(encoding="utf-8", errors="replace"), s["leak_patterns"]):
+            if secrets_warn and r.startswith(originals) and not getattr(args, "all", False):
+                allowed_in_originals[r] = allowed_in_originals.get(r, 0) + 1
+                continue
             add("error", "LEAK", f"{r} looks like {label}: {prefix}…")
+    if allowed_in_originals:
+        add("warn", "secret", f"{sum(allowed_in_originals.values())} likely secret(s) in {len(allowed_in_originals)} "
+                              f"original file(s) under {', '.join(originals)} (allowed: secrets_policy: warn; "
+                              "`check --leak-only --all` lists them)")
 
     pages = [p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p) and not is_index(p)]
     templates = [p for d in PAGE_DIRS for p in all_md(wiki, d) if is_template(p)]
@@ -514,7 +665,7 @@ def cmd_check(wiki: Path, args) -> int:
             if d and (today() - d).days > s["contested_days"]:
                 add("warn", "contested", f"{rel(p)} contested since {d}, ask the user to decide")
         n = len(body.splitlines())
-        if n > s["page_max_lines"]:
+        if n > s["page_max_lines"] and not fm.get("generated_by"):   # a script rewrites it; splitting by hand is undone
             add("warn", "size", f"{rel(p)} has {n} lines (> {s['page_max_lines']}); split it, keep an entry on this page")
 
     # --- tag audit (Hermes llm-wiki practice: a tag table in SCHEMA; every tag used must be in it)
@@ -606,6 +757,10 @@ def cmd_check(wiki: Path, args) -> int:
         if (wiki / guide).exists() and "TODO(init)" in (wiki / guide).read_text(encoding="utf-8", errors="replace"):
             add("warn", "guide", f"{guide} is still the init stub; write it from references/user-guide-template.md")
 
+    latest = None if args.leak_only else latest_release(cached=True)
+    if latest and version_tuple(latest) > version_tuple(TOOL_VERSION):
+        add("warn", "update", f"{PRODUCT} {latest} is out (this is {TOOL_VERSION}); `wiki-tool.py update` installs it")
+
     if args.leak_only:
         leaks = [i for i in issues if i[1] in ("LEAK", "secret")]
         for _, tag, msg in leaks:
@@ -613,7 +768,7 @@ def cmd_check(wiki: Path, args) -> int:
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
     order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index",
-             "owner", "secret", "budget", "subtype", "tag", "contested", "stale", "unknown", "orphan", "size", "guide"]
+             "owner", "update", "secret", "budget", "subtype", "tag", "contested", "stale", "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
     for sev, tag, msg in issues:
         print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")
@@ -822,7 +977,8 @@ def cmd_new(wiki: Path, args) -> int:
     path.write_text("---\n" + "\n".join(out) + "\n---\n\n" + body.rstrip() + "\n", encoding="utf-8")
     summary = f" — {args.summary}" if args.summary else ""
     _index_insert(wiki, section, f"- [[{name}]]{summary}")
-    _log(wiki, "create", f"{section}/{name}", [f"file: {path.relative_to(wiki)}"])
+    # one entry per change: --log carries what the agent would otherwise write as a second entry
+    _log(wiki, "create", args.log or f"{section}/{name}", [f"file: {path.relative_to(wiki)}"])
     print(path.relative_to(wiki))
     return 0
 
@@ -1091,11 +1247,14 @@ def main() -> int:
     p.add_argument("--subtype", help="declared entity category (entities/<subtype>/)")
     p.add_argument("--title")
     p.add_argument("--summary", help="one sentence for index.md")
+    p.add_argument("--log", help="title of the log.md entry (what was recorded and from where); "
+                                 "default: the page path. Do not add a second entry for the same change")
     p.set_defaults(func=cmd_new)
 
     p = sub.add_parser("check", help="mechanical lint")
     p.add_argument("--leak-only", action="store_true", help="only the plaintext-secret scan")
     p.add_argument("--strict", action="store_true", help="warnings also fail")
+    p.add_argument("--all", action="store_true", help="list allowed secrets in raw/ and the inbox one by one")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("inbox", help="unreviewed changes in the manuscript inbox")
@@ -1125,9 +1284,15 @@ def main() -> int:
     p.add_argument("--no-agents", action="store_true", help="do not touch any agent instruction file")
     p.set_defaults(func=cmd_register)
 
+    p = sub.add_parser("update", help="check for a newer release of this skill and install it")
+    p.add_argument("--check", action="store_true", help="only report; change nothing")
+    p.add_argument("--quiet", action="store_true", help="for the start of a session: print only when a newer "
+                                                         "release is out, once a day per version; change nothing")
+    p.set_defaults(func=cmd_update)
+
     args = ap.parse_args()
     wiki = find_wiki(args.wiki)
-    if args.cmd not in ("init", "hook", "where") and not wiki.exists():
+    if args.cmd not in ("init", "hook", "where", "update") and not wiki.exists():
         print(f"wiki folder not found: {wiki}", file=sys.stderr)
         return 2
     return args.func(wiki, args)

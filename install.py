@@ -5,6 +5,7 @@
     python3 install.py --target claude          # one tool; repeat --target for several
     python3 install.py --target ~/my/skills     # any skills directory
     python3 install.py --with personal-it       # also the personal-IT example pack
+    python3 install.py --with douyin-open-cli   # also a recommended skill (references/recommended-skills.md)
     python3 install.py --name llm-wiki          # install under another name
     python3 install.py --dry-run                # show what would happen
     python3 install.py --uninstall --target claude
@@ -12,6 +13,9 @@
 Updating is the same command. Your own changes are respected: files you edited are backed up to
 ~/.llm-wiki-ytplus/backups/ before being replaced (outside every skills folder, so a backup is never
 loaded as a second skill), and files you added are never touched.
+
+Recommended skills are other people's skills we tried and found worth adding next to a wiki. They are
+installed with their publisher's own official installer, never copied into this repository.
 """
 
 from __future__ import annotations
@@ -23,7 +27,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import urllib.request
 from pathlib import Path
 
 PRODUCT = "llm-wiki-ytplus"
@@ -31,6 +38,17 @@ SRC = Path(__file__).resolve().parent
 MANIFEST = ".install.json"
 CORE = ["SKILL.md", "LICENSE", "references", "scripts/wiki-tool.py"]
 MODULES = {"personal-it": ["examples/personal-it"]}
+# Recommended skills: what the official installer is and where it puts the skill. Why each one is on the
+# list, what it can do and what it touches: references/recommended-skills.md.
+RECOMMENDED = {
+    "douyin-open-cli": {
+        "installer": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.sh",
+        "guide": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md",
+        "binary": Path.home() / ".local" / "bin" / "douyin-open-cli",
+        "skill": Path.home() / ".agents" / "skills" / "douyin-open-cli",
+        "after": "log in: tell your agent \"log in to Douyin\" (it shows a QR code to scan with the Douyin app)",
+    },
+}
 BACKUPS = Path(os.environ.get("LLM_WIKI_YTPLUS_BACKUPS", Path.home() / ".llm-wiki-ytplus" / "backups"))
 
 
@@ -147,17 +165,57 @@ def uninstall(dest: Path, args) -> None:
         print("  removed")
 
 
+def install_recommended(key: str, roots: list, args) -> None:
+    """Run the publisher's installer once (it puts the skill in ~/.agents/skills, which Codex reads), then
+    link the skill into the other tools' folders: Claude Code and Hermes do not read ~/.agents/skills."""
+    r = RECOMMENDED[key]
+    print(f"recommended skill {key} (official installer: {r['installer']})")
+    if os.name == "nt":
+        print(f"  on Windows follow the official guide, or give your agent this link: {r['guide']}")
+        return
+    if r["binary"].exists() and r["skill"].is_dir():
+        print(f"  already installed ({r['binary']}); it updates itself")
+    elif args.dry_run:
+        print(f"  would download and run the official installer")
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "install.sh"
+            urllib.request.urlretrieve(r["installer"], script)
+            sys.stdout.flush()   # keep our lines before the installer's own output
+            if subprocess.run(["sh", str(script)]).returncode != 0:
+                print(f"  the official installer failed; see {r['guide']}")
+                return
+    codex = tool_dirs()["codex"]
+    for root in roots:
+        link = root / key
+        if root.resolve() == r["skill"].parent.resolve() or root == codex:
+            continue   # the skill already lives here, or the tool also reads ~/.agents/skills (a link would load it twice)
+        if link.exists() or link.is_symlink():
+            print(f"  {link} already exists; left as is")
+        elif args.dry_run:
+            print(f"  would link {link} -> {r['skill']}")
+        else:
+            root.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(r["skill"], target_is_directory=True)
+            print(f"  linked {link} -> {r['skill']}")
+    if not args.dry_run:
+        print(f"  next: {r['after']}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=f"install / update / remove the {PRODUCT} skill")
     ap.add_argument("--target", action="append", default=[],
                     help="claude | codex | hermes | a skills directory; repeatable (default: every tool found)")
     ap.add_argument("--name", default=PRODUCT, help=f"installed skill name (default {PRODUCT})")
     ap.add_argument("--description", help="replace the skill description (e.g. mention where your wiki lives)")
-    ap.add_argument("--with", dest="with_modules", action="append", default=[], choices=sorted(MODULES),
-                    help="optional module to include; repeatable")
+    ap.add_argument("--with", dest="with_modules", action="append", default=[],
+                    choices=sorted(MODULES) + sorted(RECOMMENDED),
+                    help="optional module or recommended skill (references/recommended-skills.md); repeatable")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--uninstall", action="store_true")
     args = ap.parse_args()
+    recommended = [m for m in args.with_modules if m in RECOMMENDED]
+    args.with_modules = [m for m in args.with_modules if m in MODULES]
     if not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", args.name):
         sys.exit("--name: lowercase letters, digits, '.', '_' or '-', at most 64 characters")
 
@@ -172,6 +230,9 @@ def main() -> int:
     for root in roots:
         dest = root / args.name
         (uninstall if args.uninstall else install)(dest, args)
+    if not args.uninstall:
+        for key in recommended:
+            install_recommended(key, roots, args)
     if not args.uninstall and not args.dry_run:
         print("\nnext: ask your agent to \"start a wiki\" (first use runs a short interview), "
               "or point WIKI_PATH at an existing one.")

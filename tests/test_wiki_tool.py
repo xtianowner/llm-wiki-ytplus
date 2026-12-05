@@ -17,6 +17,7 @@ GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.
 GIT_ENV.pop("WIKI_PATH", None)
 for _k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):   # never let a test write into the real agent config
     GIT_ENV.pop(_k, None)
+GIT_ENV["LLM_WIKI_YTPLUS_NO_UPDATE_CHECK"] = "1"  # no network in tests; test_update_notice_from_cache turns it on
 
 VPS_TEMPLATE = textwrap.dedent("""\
     ---
@@ -221,10 +222,16 @@ class WikiToolTest(unittest.TestCase):
                           encoding="utf-8")
         self.make_hk01(secret_ref="hunter2pass")
         (self.wiki / "raw" / "creds.md").write_text("password=Sup3rSecret!\n", encoding="utf-8")
+        (self.wiki / "inbox" / "note.md").write_text("key sk-abcdefghijklmnopqrstu\n", encoding="utf-8")
         rc, out = run(self.wiki, "check")
         self.assertEqual(rc, 0, out)
-        self.assertIn("[secret] raw/creds.md", out)
+        # originals (raw/, inbox) are counted in one line; pages are still listed one by one
+        self.assertNotIn("[secret] raw/creds.md", out)
+        self.assertIn("2 likely secret(s) in 2 original file(s) under raw/, inbox/", out)
         self.assertIn("[secret] entities/vps/hk01.md field `secret_ref`", out)
+        rc, out = run(self.wiki, "check", "--all")
+        self.assertIn("[secret] raw/creds.md", out)
+        self.assertIn("[secret] inbox/note.md", out)
         rc, out = run(self.wiki, "check", "--leak-only")
         self.assertEqual(rc, 0, out)
         git(self.wiki, "add", "-A")
@@ -580,6 +587,70 @@ class WikiToolTest(unittest.TestCase):
                            cwd=self.tmp.name)
         self.assertIn(str(other.resolve()), p.stdout)
         self.assertIn("$WIKI_PATH", p.stdout)
+
+    def test_raw_secrets_still_errors_when_blocked(self):
+        (self.wiki / "raw" / "chat.md").write_text("password=Sup3rSecret!\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("[LEAK] raw/chat.md", out)
+
+    def test_generated_page_exempt_from_size(self):
+        run(self.wiki, "new", "concept", "timeline")
+        run(self.wiki, "new", "concept", "long-notes")
+        for name, extra in (("timeline", "generated_by: scripts/day_index.py\n"), ("long-notes", "")):
+            page = self.wiki / "concepts" / f"{name}.md"
+            text = page.read_text(encoding="utf-8").replace("tags: []\n", "tags: []\n" + extra, 1)
+            page.write_text(text + "line\n" * 250, encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("[size] concepts/long-notes.md", out)
+        self.assertNotIn("[size] concepts/timeline.md", out)
+
+    def test_new_log_title_makes_one_entry(self):
+        self.declare_vps()
+        rc, out = run(self.wiki, "new", "entity", "hk01", "--subtype", "vps", "--log", "登记香港代理机（来源：用户对话）")
+        self.assertEqual(rc, 0, out)
+        log = (self.wiki / "log.md").read_text(encoding="utf-8")
+        self.assertIn("] create | 登记香港代理机（来源：用户对话）\n- file: entities/vps/hk01.md\n", log)
+        self.assertNotIn("create | entities/vps/hk01", log)
+
+    def test_update_notice_from_cache(self):
+        cache = self.home / ".llm-wiki-ytplus" / "latest_release.json"
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text('{"checked": "%s", "latest": "99.0.0"}' % dt.date.today().isoformat(), encoding="utf-8")
+        GIT_ENV.pop("LLM_WIKI_YTPLUS_NO_UPDATE_CHECK")
+        try:
+            rc, out = run(self.wiki, "check")
+        finally:
+            GIT_ENV["LLM_WIKI_YTPLUS_NO_UPDATE_CHECK"] = "1"
+        self.assertEqual(rc, 0, out)          # a newer release is a warning, never a failure
+        self.assertIn("[update] llm-wiki-ytplus 99.0.0 is out", out)
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("[update]", out)     # switched off
+
+    def test_session_start_notice_once_a_day_with_whats_new(self):
+        cache = self.home / ".llm-wiki-ytplus" / "latest_release.json"
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text('{"checked": "%s", "latest": "99.0.0", "notes": ["Faster search"]}'
+                         % dt.date.today().isoformat(), encoding="utf-8")
+        GIT_ENV.pop("LLM_WIKI_YTPLUS_NO_UPDATE_CHECK")
+        try:
+            rc, first = run(self.wiki, "update", "--quiet")
+            rc2, second = run(self.wiki, "update", "--quiet")
+        finally:
+            GIT_ENV["LLM_WIKI_YTPLUS_NO_UPDATE_CHECK"] = "1"
+        self.assertEqual((rc, rc2), (0, 0), first + second)
+        self.assertIn("99.0.0 is out", first)
+        self.assertIn("- Faster search", first)
+        self.assertIn("ask whether to update now", first)
+        self.assertEqual(second.strip(), "")   # the user was told today; not again
+
+    def test_release_notes_take_bold_leads(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("wt", TOOL)
+        wt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wt)
+        body = "Intro.\n\n- **`check` is quieter.** details\n- plain line\n- **New `update`.** more\n"
+        self.assertEqual(wt.release_notes(body), ["check is quieter.", "New update."])
 
     def test_session_folder_warning(self):
         sess = Path(self.tmp.name) / "Codex" / "2026-12-03" / "task" / "outputs" / "wiki-x"
