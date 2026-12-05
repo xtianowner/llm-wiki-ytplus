@@ -14,7 +14,7 @@ a checklist, not a replacement.
 | 3 | Three layers: raw sources (immutable, **the source of truth**), the wiki (LLM-owned: "you read it; the LLM writes it"), the schema (CLAUDE.md / AGENTS.md: structure, conventions, workflows, **co-evolved** with the user) | same, with two deliberate differences below | kept + differs |
 | 4 | Pages: summaries, entity pages, concept pages, comparisons, an overview, a synthesis | `sources/` (summaries), `entities/`, `concepts/`, `comparisons/`, `queries/`; optional `overview.md` (can hold the evolving synthesis) | kept |
 | 5 | Ingest: discuss takeaways, write a summary page, update index and every relevant page (10–15 per source), log it; one at a time or batched — **your choice, written into the schema** | same; the choice is asked in the interview and stored in SCHEMA | kept |
-| 6 | Query: read the index, then pages; answer with citations, in any form; **file good answers back** so exploration compounds | same | kept |
+| 6 | Query: read the index, then pages; answer with citations, in any form; **file good answers back** so exploration compounds. The wiki "sits between you and the raw sources" | same; the pointer in each agent's instruction file says it in three lines, and originals are opened only where a page cites them | kept |
 | 7 | Lint, periodically: contradictions, superseded claims, orphans, missing pages, missing cross-references, gaps a web search could fill; suggest questions and sources | mechanical half in `wiki-tool.py check`, semantic half by the agent; plus stale `@verified` dates | kept + extends |
 | 8 | `index.md`: content catalog by category, one line + summary per page; read first | same; sizes follow Hermes `llm-wiki` (split a section past 50 entries, the index past 200) | kept + extends |
 | 9 | `log.md`: chronological, append-only, ingests / queries / lint passes, prefix `## [date] action \| title` for grep | same | kept |
@@ -45,5 +45,13 @@ a checklist, not a replacement.
   therefore writes a Change log line with its source, keeping facts traceable.
 - **The schema is split in two.** Procedures shared by every wiki live in the skill; this wiki's own
   conventions live in `SCHEMA.md`, so upgrading the skill never overwrites them.
+- **Large media may live beside the wiki.** The gist keeps images in `raw/assets/` and so does this
+  skill. Hours of audio or video are too heavy for a repository every machine clones, so they may
+  sit in a repository of their own; the transcript is the original in `raw/`, and the summary page
+  says where the audio is.
+- **A pointer in every agent's instruction file.** The gist's schema *is* CLAUDE.md / AGENTS.md, so
+  every session reads it. Here the procedures live in a skill, which loads only when triggered, so
+  `register` writes a few lines into those files: where the wiki is, look there first, originals
+  only on demand.
 - **Read by task, not everything at start.** Query reads the index only; edits add SCHEMA; the log
   is grepped. Long-lived wikis pay this cost on every new task.

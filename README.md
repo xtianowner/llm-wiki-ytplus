@@ -23,6 +23,23 @@ I have many VPSs, domains, API tokens and accounts, and wanted an agent to look 
 
 So every new task began with re-explaining the same things. This skill adds records and a few maintenance rules on top of Karpathy's pattern and the Hermes Agent skill. None of it is specific to servers — a law firm tracks cases, a contractor tracks workers — so here it is, generalised.
 
+## Why it is public, and what is different
+
+**Why public.** I run this every day on my own wiki: people, projects, machines, chat exports, a full day of voice recordings. Every rule in it exists because something went wrong in real use, and the changelog says what. Publishing it lets you start from there instead of from a blank page. My own wiki stays private; this repository holds the method only, and every release is exported from the working copy and scanned so that none of my data ships with it.
+
+**Compared with Karpathy's gist.** The gist is an idea file: it says "your agent will build out the specifics". This is one built-out version, checked against the gist [claim by claim](references/karpathy-pattern.md). Where the gist has an answer, we use it and add nothing; where it leaves a question open, we fill it in:
+
+| The gist leaves open | Here |
+|---|---|
+| Things you own that change (an IP, a renewal date, a phone number) | records with fields; a changed fact replaces the old one |
+| Passwords and personal data | three tiers, a scan, a git hook |
+| A new session that does not know the wiki exists | a few lines written into each agent tool's instruction file |
+| Originals growing until they flood the agent's context | originals are opened only where a page cites them |
+| Several agents and machines writing at once | one private online copy, pull before writing |
+| Someone who is not a developer | a setup interview, a user guide in every wiki, replies that say where things went |
+
+**Compared with other wiki skills.** Most stop at compiling what you read. This one also keeps the current state of what you track, and it is written for people who will never open a terminal.
+
 ## Features
 
 - **The original pattern, kept**: immutable sources, an agent-owned wiki; ingest, query, lint; index and log; good answers filed back. [Claim-by-claim comparison](references/karpathy-pattern.md)
@@ -48,7 +65,7 @@ cd llm-wiki-ytplus && python3 install.py      # into every Claude Code / Codex /
 
 Then tell your agent "**start a wiki**". It asks a few questions — which kinds of things to track ("VPS, email accounts, phone numbers"), what is sensitive, whether several machines share it — and writes the rules, field templates and a user guide, then builds a first real page with you.
 
-The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
+The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. Setup also offers a private online copy under your own account (a private GitHub repository, or your own git server): a backup, and the way other computers get it. A wiki is never made public. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
 
 When a new version is out, the AI tells you at the start of a conversation that uses the wiki, says what is new and asks whether to update: say yes and it installs; say "not now" and it will not ask again that day.
 
@@ -81,6 +98,7 @@ A wiki is a plain markdown folder; open it in Obsidian or any editor. See the co
 - **Secrets**: `wiki-tool.py hook install` adds a git hook — a small script git runs before every commit — that rejects plaintext secrets. A private wiki can set `secrets_policy: warn` to store them anyway. See [sensitive-data](references/sensitive-data.md)
 - **Several machines**: one central git repository, every machine syncs only with it. See [git-and-remote](references/git-and-remote.md)
 - **Recommended skills**: other people's skills we tried in real work and found worth installing next to a wiki, such as Douyin's official CLI (brings your own videos' transcripts into the wiki). Each comes from its publisher's official installer: `python3 install.py --with douyin-open-cli`. The list, how a skill gets on it, and what each one does and touches: [recommended-skills](references/recommended-skills.md)
+- **Workflows**: routines we run on top of a wiki every day — a day of voice recordings turned into one reviewed page, chats and what you told your agents kept as sources. The routines, not device-specific scripts: [workflows](references/workflows.md)
 - **Make it yours**: rename it, change limits and rules, edit the skill itself; `install.py` backs up your edits on update
 
 ## Credits and license

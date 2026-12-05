@@ -59,8 +59,11 @@ contested: true             # knowledge pages with an open dispute only
 
 ## Ingest
 
-1. Put the original into `raw/` (never modify it). Images go to `raw/assets/`; read the text
-   first, then look at images separately when they matter.
+1. Put the original into `raw/` (never modify it). Images and files that came with it go to
+   `raw/assets/` and the text points at them by path (a chat line says `[image: raw/assets/…]`, not
+   just "[image]") — an original with its pictures missing is not complete. Read the text first,
+   then look at images separately when they matter. Large media the wiki only points to (hours of
+   audio, video) may live in a repository of their own; the summary page names where.
 2. Discuss the key points with the user — one at a time or batched, as SCHEMA "Import mode" says.
    Batch and scheduled runs may skip the discussion.
 3. Search `index.md` and the wiki for pages that already cover what the source mentions.
@@ -94,11 +97,16 @@ add a Change log line (date, old → new, `source: user, in chat`), log one line
 
 1. Read `index.md` to find the pages; for large wikis also search the files (or a search tool such
    as qmd once the index passes a few hundred entries). Field values come from the pages themselves.
-2. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
+2. Originals stay out of the way. The wiki sits between you and `raw/`: answer from the pages. Go
+   to `raw/` only for exact words or a detail a page left out, and then open just the file the
+   page's `raw:` line or citation names and read the part you need (search it for the name, read
+   those lines) — never load a transcript or a chat export whole, and never grep all of `raw/` into
+   your context. If the pages do not cover it, say so and offer to ingest the original properly.
+3. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
    form can be prose, a table, a chart, slides — whatever fits.
-3. File answers worth keeping (a comparison, an analysis, a connection) into `comparisons/` or
+4. File answers worth keeping (a comparison, an analysis, a connection) into `comparisons/` or
    `queries/`; do not file simple lookups.
-4. Log one line.
+5. Log one line.
 
 **The wiki is the current state.** Use what you read without asking the user to re-confirm it;
 the update rules exist to keep that true. It holds current values only: for "which IP did this use

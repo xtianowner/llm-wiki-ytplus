@@ -35,9 +35,17 @@ python3 <skill>/scripts/wiki-tool.py where     # run from another folder: must p
 ```
 
 `init` registers the folder as this machine's default wiki, so later sessions find it from any
-folder. If the user wants it online or on several computers: create a **private** repository
-(GitHub, Forgejo…), push, and check that it arrived (`git ls-remote origin` shows the branch)
-before telling the user it is online.
+folder.
+
+**A local copy and a private online copy.** A wiki that exists on one disk is one accident away
+from gone, so offer the online copy as part of setup, in the user's words ("keep a private backup
+online, so another computer can use it too?"); most say yes. Then: create a **private** repository
+under the user's own account (GitHub, or their own Forgejo / Gitea / GitLab), push, and check two
+things before saying it is online — it arrived (`git ls-remote origin` shows the branch) and it is
+private (`gh repo view --json visibility` says `PRIVATE`, or look at the repository's settings
+page). A wiki is never public: it holds the user's people, accounts and conversations. If the
+account can only make public repositories, stop and say so instead of pushing. If they decline,
+say plainly that the wiki then lives on this computer only, and offer again later.
 
 Then:
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.10 — 2026-12-06
+
+Found by re-reading Karpathy's gist against a wiki that now holds weeks of transcripts and chat exports (24 MB under `raw/`). The gist already had the answers; two of our own sentences had drifted from it.
+
+- **Originals stay out of the agent's context.** The pointer written by `register` said "search the folder for the name", which sent searches into `raw/` and poured whole transcripts into the session. It now says what the gist says: read the index, open the pages, search the wiki pages (everything outside `raw/`); open an original only where a page cites it, and only the part needed. Query in `references/operations.md` spells out the same. Rerun `register` to refresh the pointer (`where` shows `stale` until you do).
+- **An original keeps its pictures.** Ingest: images and files that came with a source go to `raw/assets/` (the gist's own folder) and the text points at them by path; a chat export that only says "[image]" is incomplete. Hours of audio or video may live in a repository of their own, named on the summary page.
+- **A local copy and a private online copy, offered during setup.** The interview now offers the online copy as a step, checks that it arrived and that it is private, and never pushes a wiki to a public repository.
+- **README: why this is public and what is different** from the gist and from other wiki skills. New `references/workflows.md`: the routines we run on top of a wiki (a day of voice recordings into one reviewed page; chats and what you told your agents as sources).
+- `references/karpathy-pattern.md`: two more deliberate differences written down (large media beside the wiki; the pointer).
+
 ## 0.1.9 — 2026-12-05
 
 Found in real use: five days on one personal wiki (190 commits, chat archives in `raw/`) left `check` with 90 warnings, 80 of them allowed secrets inside other people's chat messages; the warnings that mattered were buried. A look at Douyin's official CLI skill brought the rest.

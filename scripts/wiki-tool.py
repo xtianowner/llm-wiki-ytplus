@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.9"
+TOOL_VERSION = "0.1.10"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -306,8 +306,11 @@ def pointer_block(wiki: Path) -> str:
         "people, projects, the things they track, past events and how they like to work.",
         "",
         "- Before you answer anything about those (a person, a project, a meeting, what someone said, "
-        "what was decided), search it: read `index.md`, open the pages it points to, and search the "
-        "folder for the name. Never say you do not know before you have searched.",
+        "what was decided), look it up: read `index.md`, open the pages it points to, and search the "
+        "wiki pages (everything outside `raw/`) for the name. Never say you do not know before you "
+        "have looked.",
+        "- `raw/` holds the originals (transcripts, chat exports, images). Do not read or search it "
+        "wholesale: open only the part a wiki page cites, when you need the exact words.",
     ]
     if start:
         lines.append("- At the start of a task for the user, read: " + ", ".join(f"`{p}`" for p in start) + ".")

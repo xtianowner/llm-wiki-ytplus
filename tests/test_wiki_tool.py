@@ -505,8 +505,10 @@ class WikiToolTest(unittest.TestCase):
         codex = (self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
         for text in (claude, codex):
             self.assertIn(str(self.wiki.resolve()), text)
-            self.assertIn("Never say you do not know before you have searched", text)
+            self.assertIn("Never say you do not know before you have looked", text)
             self.assertEqual(text.count("BEGIN llm-wiki-ytplus pointer"), 1)
+            self.assertIn("everything outside `raw/`", text)  # originals stay out of context (0.1.10)
+            self.assertNotIn("search the folder", text)
         self.assertTrue(codex.startswith("# mine\n\nkeep this line\n"))
         self.assertFalse((self.home / ".gemini").exists())          # absent tools are not created
         rc, out = run(self.wiki, "register")
