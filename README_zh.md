@@ -15,6 +15,8 @@
 
 </div>
 
+> **姊妹仓：[YXTian-shared](https://github.com/xtianowner/YXTian-shared)**——这边是方法，那边是这套方法长期每天用下来的样子和能直接拿走的内容（做法、读书、经验、试过的 skill、采集脚本）。这边每次发版先用新版体检那边，那边每次改动都用这边的最新版体检。
+
 服务器、账号、手机号、案件、客户……交给 agent 记、交给 agent 管。基于 Andrej Karpathy 的 [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)，适用于 Claude Code、Codex、Hermes Agent 等支持 Agent Skills 的工具。
 
 ## 为什么做这个

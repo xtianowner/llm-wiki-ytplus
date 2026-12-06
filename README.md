@@ -15,6 +15,8 @@
 
 </div>
 
+> **Sister repo: [YXTian-shared](https://github.com/xtianowner/YXTian-shared)** — this repo is the method; that one is what it looks like after long daily use, and the content you can take (methods, reading notes, lessons, tested skills, collector scripts). Each release here is checked against it first, and every change there is checked with the latest release here.
+
 Servers, accounts, phone numbers, cases, clients — let an agent record them and keep them current. Built on Andrej Karpathy's [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f); works with Claude Code, Codex, Hermes Agent and other Agent Skills tools.
 
 ## Why
