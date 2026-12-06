@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.11
+version: 0.1.12
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,8 +24,14 @@ registers it, and a clone on another machine runs `register`.
 `register` also write a short pointer (where the wiki is; search it before answering about the
 user's people, projects and past events) into each agent tool's always-loaded instruction file:
 Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Gemini CLI `GEMINI.md`. Tell the user which files were
-touched. Another tool, or one installed later: `register --agent-file <path>`, or just rerun
-`register`; `check` warns `[agents]` when a tool on the machine has no pointer. `agent_start_pages`
+touched. Those three are only what the tool detects. **For the tool you run in, you decide**: the goal is that
+every later session of it knows where the wiki is, looks there first, and reads the start pages.
+Work out what your tool really loads in every session (an instruction file, a rules folder, its own
+memory, a persona file) and whether something overrides it (Codex: a non-empty `AGENTS.override.md`),
+then put the pointer there yourself: `register --agent-file <path>` for a file (remembered and kept
+up to date), `register --print` for the text when it goes anywhere else. Do not hand this to the
+user; ask them only for a step your tool gives you no way to do. A tool installed later is picked
+up at the next session start; `check` warns `[agents]` when a tool on the machine has no pointer. `agent_start_pages`
 in SCHEMA.md lists pages the pointer tells every session to read first.
 **Standing preferences** (how the user wants agents to work: "stop and tell me when stuck", tone,
 what to ask first): one line each, dated, on the page `init` created and listed there (`how-i-work` /

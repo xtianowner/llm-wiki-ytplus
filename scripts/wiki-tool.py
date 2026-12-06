@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.11"
+TOOL_VERSION = "0.1.12"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -363,12 +363,31 @@ def write_pointers(wiki: Path, extra: list = ()) -> list:
     return done
 
 
+def no_agents_marker() -> Path:
+    return Path.home() / ".llm-wiki-ytplus" / "no_agents"   # the user ran `register --no-agents`
+
+
+def heal_pointers() -> None:
+    """Start of a session: a tool installed after `register`, or a changed `agent_start_pages`, leaves
+    a missing or outdated pointer. Fix it here so the user never has to remember `register`."""
+    reg = registered_wiki()
+    if reg is None or not (reg / "SCHEMA.md").exists() or no_agents_marker().exists():
+        return
+    for name, path, action in write_pointers(reg):
+        if action in ("added", "updated"):
+            print(f"pointer {action}: {name} ({path}). Tell the user in one sentence that this tool now "
+                  f"knows where their wiki is.")
+
+
 def report_pointers(done: list) -> None:
     if not done:
         print("no agent tool found on this machine (looked for ~/.claude, ~/.codex, ~/.gemini); "
               "use `register --agent-file <path>` for another tool's instruction file")
     for name, path, action in done:
         print(f"pointer {action}: {name} ({path})")
+    print("If the tool you are running in is not in this list, pointing it at the wiki is your job, not the "
+          "user's: use whatever your tool loads in every session (`register --agent-file <file>`, or "
+          "`register --print` for the text). See SKILL.md.")
 
 
 def version_tuple(v: str):
@@ -503,6 +522,7 @@ def release_info(cached: bool) -> dict:
 
 def cmd_update(wiki: Path, args) -> int:
     if args.quiet:
+        heal_pointers()
         return update_notice()
     info = release_info(cached=False)
     latest = info.get("latest")
@@ -1089,11 +1109,18 @@ def cmd_register(wiki: Path, args) -> int:
     if looks_like_session_folder(wiki):
         print(f"warning: {wiki} looks like a session or temporary folder; prefer a stable folder "
               f"such as ~/wiki-<name>.")
+    if args.print_pointer:
+        print("\n".join(l for l in pointer_block(wiki).splitlines() if not l.startswith("<!--")).strip())
+        return 0
     register_wiki(wiki)
     print(f"registered {wiki} as this machine's default wiki ({registry_file()})")
     if args.no_agents:
-        print("agent instruction files left untouched (--no-agents)")
+        no_agents_marker().parent.mkdir(parents=True, exist_ok=True)
+        no_agents_marker().write_text("", encoding="utf-8")
+        print("agent instruction files left untouched (--no-agents); they will stay untouched until a plain `register`")
     else:
+        if no_agents_marker().exists():
+            no_agents_marker().unlink()
         report_pointers(write_pointers(wiki, args.agent_file or []))
     return 0
 
@@ -1304,6 +1331,9 @@ def main() -> int:
     p.add_argument("--agent-file", action="append", metavar="PATH",
                    help="also write the pointer into this instruction file (a tool not detected); repeatable, remembered")
     p.add_argument("--no-agents", action="store_true", help="do not touch any agent instruction file")
+    p.add_argument("--print", action="store_true", dest="print_pointer",
+                   help="only print the pointer text, for the agent to put wherever its own tool loads "
+                        "instructions in every session (memory, rules, a settings field)")
     p.set_defaults(func=cmd_register)
 
     p = sub.add_parser("update", help="check for a newer release of this skill and install it")

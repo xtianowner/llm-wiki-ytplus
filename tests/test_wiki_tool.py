@@ -565,6 +565,18 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(w, "check")
         self.assertEqual(rc, 0, out)
 
+    def test_session_start_heals_pointer_of_tool_installed_later(self):
+        (self.home / ".codex").mkdir()                              # Codex installed after the wiki was set up
+        rc, out = run(self.wiki, "update", "--quiet")
+        self.assertIn("pointer added: Codex", out)
+        self.assertIn(str(self.wiki.resolve()), (self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "update", "--quiet")
+        self.assertNotIn("pointer", out)                           # silent once everything is in place
+        run(self.wiki, "register", "--no-agents")
+        (self.home / ".gemini").mkdir()
+        rc, out = run(self.wiki, "update", "--quiet")
+        self.assertFalse((self.home / ".gemini" / "GEMINI.md").exists())   # the user opted out
+
     def test_init_registers_first_wiki(self):
         reg = self.home / ".llm-wiki-ytplus" / "default_wiki"
         self.assertEqual(Path(reg.read_text(encoding="utf-8").strip()), self.wiki.resolve())

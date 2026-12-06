@@ -33,6 +33,17 @@ The skill takes over from here: tell the user it is installed, then follow its `
 - **A new wiki:** run the interview in `references/init-interview.md`. The wiki goes in
   `~/wiki-<name>` in the user's home, never in your session, temp or output folder.
 
+`init` and `register` print which tools' always-loaded instruction files now point at the wiki
+(Claude Code, Codex, Gemini CLI are detected). **If the tool you are running in is not among them,
+this part is yours, not the user's.** The goal: every later session of your tool knows where the wiki
+is, looks there before answering about the user's people and projects, and reads the start pages.
+You know your own tool: find what it loads in every session (an instruction file, a rules folder,
+its memory, a persona file), check nothing overrides it, and put the pointer there —
+`register --agent-file <path>` for a file, `register --print` for the text otherwise. If the usual
+way does not fit your tool, choose the one that does and tell the user in one sentence what you did.
+Ask the user to do something only when your tool gives you no way to do it yourself. Then check your
+own work: read back what you wrote, and if you can start a fresh session, ask it where the wiki is.
+
 A skill loads only in new sessions, so a tool already open may not see it until the user starts a
 new conversation; say so if it applies.
 

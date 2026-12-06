@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12 — 2026-12-06
+
+People use several agent tools, and add more later. We detect three; the list will never be complete, and the agent in front of the user already knows its own tool.
+
+- **Any tool, not only the three we detect: the agent doing the setup decides.** It is given the goal (every later session knows where the wiki is, looks there first, reads the start pages), not a procedure: it works out what its own tool loads in every session (an instruction file, a rules folder, memory, a persona file), checks nothing overrides it, and puts the pointer there with `register --agent-file` or the text from `register --print`. It does not hand this to the user.
+- **Pointers repair themselves.** The first step of a session (`update --quiet`) also writes a missing or outdated pointer: a tool installed later, a changed `agent_start_pages`, a moved wiki. `register --no-agents` is remembered and respected.
+
 ## 0.1.11 — 2026-12-06
 
 Found while preparing a workshop: a new user tells the agent "when you are stuck for three minutes, stop and tell me", the agent files it on a page, and the next session never reads that page. The wiki stored the preference but nothing applied it. Karpathy keeps conventions in the always-loaded `CLAUDE.md` / `AGENTS.md`; we split that into SCHEMA.md plus a short pointer, and only the pointer is always loaded. `agent_start_pages` (0.1.8) was the way back, but it started empty.
