@@ -17,9 +17,7 @@ they will add more ("details below", "下面补充"), wait for it before buildin
    with discussion, or in batches? → `raw/`, and "Import mode" in SCHEMA
 6. Who edits this wiki: only you, several agents, several people? → git remote and hooks
 7. Which changes must I ask you about first? → default: see SCHEMA "Ask first"
-8. Do you want a manuscript inbox (a folder you write in freely, which I only read and file from)?
-   Default: no.
-9. Which language should the wiki and my replies use?
+8. Which language should the wiki and my replies use?
 
 ## Building it
 
@@ -30,7 +28,7 @@ gave; if they gave none, or pasted a placeholder such as `wiki-<your name>`, use
 username (or login name) and say so. Use the same name for the remote repository.
 
 ```bash
-python3 <skill>/scripts/wiki-tool.py --wiki <path> init --lang zh|en [--inbox <folder>] [--git]
+python3 <skill>/scripts/wiki-tool.py --wiki <path> init --lang zh|en [--git]
 python3 <skill>/scripts/wiki-tool.py where     # run from another folder: must print <path>
 ```
 

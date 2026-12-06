@@ -19,14 +19,16 @@ contested: true             # knowledge pages with an open dispute only
 
 <body sections>
 
-## Change log
-- 2026-11-30 renew_at 2026-03-14 → 2027-03-14 (source: user, in chat)
-
 ## Related
 - [[other-page]]
 ```
 
 - File name = unique name across the whole wiki; links are `[[file-name]]`.
+- **No change log on the page (0.1.13).** A page says what is true now. When a value changes, the
+  old value and the source go in the commit message (`renew_at 2026-03-14 → 2027-03-14, user in
+  chat`) and one `log.md` line. Old values on a page are read in every session that opens it and
+  pull the agent toward what is no longer true; `git log -p <page>` shows the full history when you
+  need it. Sources stay in the frontmatter `sources:` and in the text where a claim needs one.
 - `index.md`: one line per page, `- [[name]] — one short sentence` (about 20 words / 20 汉字),
   under the section whose heading carries `<!-- section: entities/<folder> -->` (or `entities`,
   `concepts`, …). Do not repeat what the page's fields already say (status, owner, empty
@@ -72,22 +74,23 @@ contested: true             # knowledge pages with an open dispute only
 5. Update `index.md`; log `## [date] ingest | <source title>` listing the files touched.
 6. Tell the user what changed and where (see "Reporting").
 
-**Conversation is a source too (ytplus).** "hk01 is renewed until March" → change the field,
-add a Change log line (date, old → new, `source: user, in chat`), log one line. No summary page.
+**Conversation is a source too (ytplus).** "hk01 is renewed until March" → change the field;
+the commit message and one log line say `renew_at old → new, user in chat`. No summary page.
 
 ## Updating what is already there (ytplus)
 
 - **Entity fields: one fact, one place, replace.** The fact lives only on its own page; other
   pages link to it. Summary pages (a project record, an overview) hold one-line conclusions and
-  links; dates, prices, to-do lists and other volatile values live on exactly one page. A changed value replaces the old one; the old value survives as one Change log
-  line.
+  links; dates, prices, to-do lists and other volatile values live on exactly one page. A changed value replaces the old one; the old value survives in git
+  (commit message + one log line), not on the page.
 - **Knowledge pages hold the current conclusion.** For new material decide which case it is:
   - *supplement* — merge into the text, no old version kept;
-  - *supersede* — a newer source clearly replaces the claim: rewrite to the new conclusion, one
-    Change log line with the source link;
-  - *dispute* — two credible sources disagree and you cannot decide: keep both, one line each with
-    its source, set `contested: true`, ask the user. Once decided, collapse to one conclusion and
-    keep the losing claim as one Change log line.
+  - *supersede* — a newer source clearly replaces the claim: rewrite to the new conclusion; the
+    old claim stays in git (commit message names the source);
+  - *dispute* — two credible sources disagree and you cannot decide: this is the contradiction the
+    gist says to flag. Keep both on one line, each with its source, set `contested: true`, ask the
+    user (and put it wherever the user looks for open questions). Once decided, delete the losing
+    claim; git keeps it.
 - Details stay in `sources/` and `raw/`; knowledge pages link there. History lives in git, not on
   the page. Split pages over the line limit and keep an entry on the original.
 - **Retiring something:** mark it retired, then search the whole wiki for its name, IP, number,
@@ -104,9 +107,34 @@ add a Change log line (date, old → new, `source: user, in chat`), log one line
    your context. If the pages do not cover it, say so and offer to ingest the original properly.
 3. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
    form can be prose, a table, a chart, slides — whatever fits.
-4. File answers worth keeping (a comparison, an analysis, a connection) into `comparisons/` or
-   `queries/`; do not file simple lookups.
-5. Log one line.
+4. **File the answer back when it took real work** — the gist: "a comparison you asked for, an
+   analysis, a connection you discovered — these are valuable and shouldn't disappear into chat
+   history." Test: you read three or more pages, compared or judged, or the question will likely
+   come again. Then merge it into the page on that topic if there is one (knowledge is kept by
+   topic), else write a page in `comparisons/` (a comparison) or `queries/` (question + answer +
+   the pages it is based on), link it from those pages, and end your reply with one line saying
+   where. A plain lookup ("what is hk01's IP") is not filed. What the user tells you in the same
+   conversation is a source (ingest), not a query; a conclusion you reached together and the user
+   agreed with is a query result.
+5. Log one line (`query | <question> → <page>`). If a page existed that your search did not find,
+   also log `lint | missed: <what>`; `check` counts these.
+
+## Search (when the index is not enough)
+
+The gist: the index works "at moderate scale (~100 sources, ~hundreds of pages)"; past that, add
+search. `check` says so past 500 pages (`search_hint_pages`) or when `log.md` has `missed` lines.
+Then, as the gist suggests:
+
+1. **qmd** (<https://github.com/tobi/qmd>): a local search engine for markdown, keyword (BM25) and
+   semantic (vector) search with LLM re-ranking, all on the machine. It has a CLI the agent can run
+   and an MCP server the agent can use as a tool. Index the wiki pages only (everything outside
+   `raw/`), the same rule as reading.
+2. Or a small search script the agent writes for this wiki, when installing qmd is not possible.
+
+Write which one in SCHEMA "Local notes" and how to call it, so later sessions use it. Measure before
+and after on a few real questions (found the right page? how much was read into context?).
+Tools that only show the wiki to a person (Obsidian graph view, Dataview tables, Marp slides) do not
+help the agent find pages; `check` already reports orphans and missing links.
 
 **The wiki is the current state.** Use what you read without asking the user to re-confirm it;
 the update rules exist to keep that true. It holds current values only: for "which IP did this use
@@ -124,7 +152,9 @@ records, update the record in the same task and remove claims it superseded. Do 
 When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
-  index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages.
+  index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages,
+  the pointer read twice or past its budget in a tool's always-loaded files, answers not filed
+  back for 30 days, and when to add search.
 - Semantic (you): contradictions between pages, claims superseded by newer sources, important
   concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
   suggest new questions and sources.

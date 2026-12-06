@@ -7,10 +7,9 @@ and runs the mechanical half of lint (the semantic half is the agent's job).
 Wiki location: --wiki PATH, else $WIKI_PATH, else the current directory if it holds
 SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), else ~/wiki.
 
-    wiki-tool.py init [--lang zh|en] [--inbox DIR] [--git]
+    wiki-tool.py init [--lang zh|en] [--git]
     wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S] [--log L]
     wiki-tool.py check [--leak-only] [--strict]
-    wiki-tool.py inbox [--notify]
     wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
     wiki-tool.py where                          # which wiki this resolves to, and why
@@ -31,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.12"
+TOOL_VERSION = "0.1.13"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -57,8 +56,14 @@ DEFAULTS = {
     "contested_days": 30,
     "verified_stale_days": 90,
     "page_max_lines": 200,
-    "inbox_dir": "",
     "agent_start_pages": [],     # pages the pointer in CLAUDE.md / AGENTS.md tells every session to read first
+    # the page of standing preferences: its whole text is copied into the pointer, so every session has it
+    # without opening a file (Karpathy keeps conventions in the always-loaded CLAUDE.md / AGENTS.md)
+    "agent_preferences_page": "",
+    "preferences_max_lines": 80,   # that page, copied into every session
+    "pointer_max_lines": 100,      # the whole pointer block, preferences included
+    "loaded_max_lines": 200,       # everything one tool loads at the start of a session (Anthropic: ~200)
+    "search_hint_pages": 500,      # Karpathy: the index alone works up to ~hundreds of pages; then add search
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
     "secrets_policy": "block",
@@ -281,23 +286,149 @@ def agent_files() -> dict:
     home folder exists; files added by hand with `register --agent-file` are remembered too."""
     home, env = Path.home(), os.environ
     known = {
-        "Claude Code": Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "CLAUDE.md",
+        "Claude Code": claude_pointer_file(),
         "Codex": Path(env.get("CODEX_HOME") or home / ".codex") / "AGENTS.md",
         "Gemini CLI": home / ".gemini" / "GEMINI.md",
     }
-    if env.get("CLAUDE_CONFIG_DIR") and Path(env["CLAUDE_CONFIG_DIR"]).resolve() != (home / ".claude").resolve():
-        known["Claude Code (default folder)"] = home / ".claude" / "CLAUDE.md"   # sessions started without the variable
     found = {name: f for name, f in known.items() if f.parent.is_dir()}
     reg = extra_agent_files_registry()
     if reg.exists():
         for line in reg.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                found.setdefault(line.strip(), Path(line.strip()).expanduser())
+            f = Path(line.strip()).expanduser()
+            if line.strip() and f not in superseded_files():
+                found.setdefault(line.strip(), f)
     return found
 
 
+def claude_config_dirs() -> list:
+    """Claude Code folders on this machine: ~/.claude and any $CLAUDE_CONFIG_DIR (one per account)."""
+    home, dirs = Path.home(), []
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        dirs.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
+    dirs.append(home / ".claude")
+    reg = extra_agent_files_registry()
+    if reg.exists():
+        for line in reg.read_text(encoding="utf-8").splitlines():
+            f = Path(line.strip()).expanduser()
+            # any other CLAUDE.md given to `register --agent-file`: another account's config folder (even a
+            # retired one), or a project file. Claude Code sessions under home read ~/.claude/CLAUDE.md anyway.
+            if line.strip() and f.name == "CLAUDE.md":
+                dirs.append(f.parent)
+    out = []
+    for d in dirs:
+        if d.resolve() not in [x.resolve() for x in out]:
+            out.append(d)
+    return out
+
+
+def claude_pointer_file() -> Path:
+    """The one CLAUDE.md that gets the pointer. Claude Code reads its own folder's CLAUDE.md and, as a
+    project file, `.claude/CLAUDE.md` in every folder above the working folder, home included. So with
+    $CLAUDE_CONFIG_DIR set, a session started under home reads ~/.claude/CLAUDE.md as well: writing the
+    pointer in both made every such session read it twice. One copy in ~/.claude/CLAUDE.md reaches
+    sessions with and without the variable (not one started outside home with the variable set)."""
+    home = Path.home() / ".claude"
+    if home.is_dir() or not os.environ.get("CLAUDE_CONFIG_DIR"):
+        return home / "CLAUDE.md"
+    return Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser() / "CLAUDE.md"
+
+
+def superseded_files() -> list:
+    """Claude Code files that must not hold a copy of the pointer (it would be read twice)."""
+    keep = claude_pointer_file().resolve()
+    return [d / "CLAUDE.md" for d in claude_config_dirs() if (d / "CLAUDE.md").resolve() != keep]
+
+
+def strip_pointer(path: Path) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if not _POINTER_RE.search(text):
+        return False
+    new = _POINTER_RE.sub("\n", text).strip("\n")
+    Path(os.path.realpath(path)).write_text(new + "\n" if new else "", encoding="utf-8")
+    return True
+
+
+def loaded_files(tool: str, cwd: Path) -> list:
+    """What a tool reads by itself at the start of a session started in `cwd` (as documented by each
+    tool; unknown tools are the agent's own check, see SKILL.md)."""
+    cwd, out = cwd.resolve(), []
+    chain = [cwd, *cwd.parents][::-1]
+    if tool == "Claude Code":
+        user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "CLAUDE.md"
+        out.append(user)
+        for d in chain:
+            out += [d / "CLAUDE.md", d / ".claude" / "CLAUDE.md", d / "CLAUDE.local.md"]
+    elif tool == "Codex":
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        ov = home / "AGENTS.override.md"
+        out.append(ov if ov.exists() and ov.read_text(encoding="utf-8", errors="replace").strip() else home / "AGENTS.md")
+        root = next((d for d in [cwd, *cwd.parents] if (d / ".git").exists()), None)
+        for d in (chain[chain.index(root):] if root else [cwd]):
+            o = d / "AGENTS.override.md"
+            out.append(o if o.exists() else d / "AGENTS.md")
+    elif tool == "Gemini CLI":
+        out.append(Path.home() / ".gemini" / "GEMINI.md")
+        for d in chain:
+            out.append(d / "GEMINI.md")
+    seen, files = set(), []
+    for f in out:
+        if f.is_file() and f.resolve() not in seen:
+            seen.add(f.resolve())
+            files.append(f)
+    return files
+
+
+def load_report(cwd: Path) -> list:
+    """(tool, files, pointer copies, total lines) for every tool present on this machine."""
+    rows = []
+    for tool in ("Claude Code", "Codex", "Gemini CLI"):
+        if tool not in agent_files():
+            continue
+        files = loaded_files(tool, cwd)
+        texts = [f.read_text(encoding="utf-8", errors="replace") for f in files]
+        copies = sum(len(_POINTER_RE.findall(t)) for t in texts)
+        rows.append((tool, files, copies, sum(len(t.splitlines()) for t in texts), texts))
+    return rows
+
+
+def duplicate_paragraphs(texts: list) -> int:
+    """Paragraphs of 3+ lines that appear in more than one loaded file (the same text read twice)."""
+    seen, dup = {}, 0
+    for i, t in enumerate(texts):
+        for para in re.split(r"\n\s*\n", _POINTER_RE.sub("", t)):
+            para = para.strip()
+            if para.count("\n") >= 2:
+                if para in seen and seen[para] != i:
+                    dup += 1
+                seen.setdefault(para, i)
+    return dup
+
+
+def preferences_text(wiki: Path, page: str) -> str:
+    """The preferences page as copied into the pointer: no frontmatter, no title, no change log."""
+    f = wiki / page
+    if not page or not f.is_file():
+        return ""
+    _, body = split_frontmatter(f.read_text(encoding="utf-8", errors="replace"))
+    lines = body.strip().splitlines()
+    if lines and lines[0].startswith("# "):
+        lines = lines[1:]
+    out, skip = [], False
+    for line in lines:
+        if line.startswith("## "):
+            skip = line[3:].strip().lower() in ("change log", "changelog", "变更记录")
+        if not skip:
+            out.append(line.replace("## ", "#### ", 1) if line.startswith("## ") else line)
+    return "\n".join(out).strip()
+
+
 def pointer_block(wiki: Path) -> str:
-    start = load_settings(wiki).get("agent_start_pages") or []
+    s = load_settings(wiki)
+    prefs = str(s.get("agent_preferences_page") or "").strip()
+    start = [p for p in (s.get("agent_start_pages") or []) if str(p).strip() != prefs]
     lines = [
         POINTER_BEGIN,
         "## The user's knowledge base",
@@ -315,9 +446,16 @@ def pointer_block(wiki: Path) -> str:
     if start:
         lines.append("- At the start of a task for the user, read: " + ", ".join(f"`{p}`" for p in start) + ".")
     lines += [
+        "- When an answer took real work (you read three or more pages, compared or judged, or it will "
+        "likely be asked again), file it back: merge it into the page on that topic, or make a new page "
+        "(`comparisons/` for a comparison, `queries/` otherwise), and end your reply with one line saying where.",
         "- To record or change something there, use the llm-wiki-ytplus skill and read `SCHEMA.md` first.",
-        POINTER_END,
     ]
+    text = preferences_text(wiki, prefs)
+    if text:
+        lines += ["", f"### How the user wants agents to work (a copy of `{prefs}`; change that page, not this copy)",
+                  "", text]
+    lines.append(POINTER_END)
     return "\n".join(lines) + "\n"
 
 
@@ -345,6 +483,9 @@ def write_pointers(wiki: Path, extra: list = ()) -> list:
                 known.append(full)
         reg.write_text("\n".join(known) + "\n", encoding="utf-8")
     done, block = [], pointer_block(wiki)
+    for path in superseded_files():
+        if strip_pointer(path):
+            done.append(("Claude Code (second copy)", path, "removed: Claude Code would read it twice"))
     for name, path in agent_files().items():
         state = pointer_state(path, wiki)
         if state == "ok":
@@ -374,6 +515,8 @@ def heal_pointers() -> None:
     if reg is None or not (reg / "SCHEMA.md").exists() or no_agents_marker().exists():
         return
     for name, path, action in write_pointers(reg):
+        if action.startswith("removed"):
+            print(f"pointer {action} ({path}). Tell the user in one sentence.")
         if action in ("added", "updated"):
             print(f"pointer {action}: {name} ({path}). Tell the user in one sentence that this tool now "
                   f"knows where their wiki is.")
@@ -619,15 +762,42 @@ def cmd_check(wiki: Path, args) -> int:
             if state != "ok":
                 add("warn", "agents", f"{name} ({path}) has {'an outdated' if state == 'stale' else 'no'} pointer to "
                                       f"this wiki, so its sessions will not look here; run `wiki-tool.py register`")
+        for path in superseded_files():
+            if path.is_file() and _POINTER_RE.search(path.read_text(encoding="utf-8", errors="replace")):
+                add("warn", "agents", f"{path} holds a second copy of the pointer that Claude Code also reads; "
+                                      "run `wiki-tool.py register` to remove it")
+        places = {Path.home().resolve(): "your home folder", Path.cwd().resolve(): "this folder", wiki.resolve(): "the wiki"}
+        for cwd, label in places.items():
+            for tool, files, copies, total, texts in load_report(cwd):
+                if copies > 1:
+                    add("warn", "agents", f"{tool} reads the wiki pointer {copies} times in a session started in {label} "
+                                          f"({', '.join(str(f) for f in files)}); keep one copy")
+                dup = duplicate_paragraphs(texts)
+                if dup:
+                    add("warn", "agents", f"{tool} reads {dup} paragraph(s) twice in a session started in {label} "
+                                          f"(same text in {', '.join(str(f) for f in files)}); keep one copy")
+                if total > s["loaded_max_lines"]:
+                    add("warn", "budget", f"{tool} loads {total} lines of instructions in a session started in {label} "
+                                          f"(> {s['loaded_max_lines']}): {', '.join(str(f) for f in files)}. "
+                                          "Trim them; every line costs attention in every session")
+    if not args.leak_only:
+        prefs = str(s.get("agent_preferences_page") or "").strip()
+        n = len(preferences_text(wiki, prefs).splitlines()) if prefs else 0
+        if n > s["preferences_max_lines"]:
+            add("warn", "budget", f"{prefs} has {n} lines (> {s['preferences_max_lines']}); it is copied into every "
+                                  "session: merge or drop lines")
+        n = len(pointer_block(wiki).splitlines())
+        if n > s["pointer_max_lines"]:
+            add("warn", "budget", f"the pointer is {n} lines (> {s['pointer_max_lines']}); shorten the preferences page")
 
     rel = lambda p: str(p.relative_to(wiki))
     exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
                    for x in s["leak_exempt_paths"])
 
-    # --- leaks: every text file, raw/ and inbox included. When the user allows secrets (warn), the
-    # originals in raw/ and the inbox are never edited anyway, so they are counted in one line
-    # instead of listed one by one (a chat archive can hold dozens and bury the warnings that matter).
-    originals = tuple(d.rstrip("/") + "/" for d in ("raw", str(s["inbox_dir"] or "")) if d)
+    # --- leaks: every text file, raw/ included. When the user allows secrets (warn), the originals
+    # in raw/ are never edited anyway, so they are counted in one line instead of listed one by one
+    # (a chat archive can hold dozens and bury the warnings that matter).
+    originals = ("raw/",)
     allowed_in_originals: dict = {}
     for p in sorted(wiki.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in TEXT_EXT or ".git" in p.relative_to(wiki).parts:
@@ -735,9 +905,32 @@ def cmd_check(wiki: Path, args) -> int:
                 if t in inbound:
                     inbound[t] += 1
     start = {Path(str(x)).stem for x in (load_settings(wiki).get("agent_start_pages") or [])}
+    if s.get("agent_preferences_page"):
+        start.add(Path(str(s["agent_preferences_page"])).stem)
     for name, count in inbound.items():
         if count == 0 and name not in start:   # a start page is reached from the pointer, not from a link
             add("warn", "orphan", f"{name} has no inbound links")
+
+    # --- answers filed back (Karpathy: good answers become pages, so explorations compound)
+    filed = [p for d in ("queries", "comparisons") for p in all_md(wiki, d) if not is_template(p) and not is_index(p)]
+    recent = [p for p in filed if (lambda d: d and (today() - d).days <= 30)(as_date(read_page(p)[0].get("created")))]
+    created = [d for d in (as_date(read_page(p)[0].get("created")) for p in pages) if d]
+    log_dates = [as_date(d) for d in re.findall(r"^## \[(\d{4}-\d\d-\d\d)\]", (wiki / "log.md").read_text(
+        encoding="utf-8", errors="replace"), re.M)] if (wiki / "log.md").exists() else []
+    in_use = any(d and (today() - d).days <= 30 for d in log_dates)   # a sample or retired wiki is not nagged
+    if in_use and created and (today() - min(created)).days >= 30 and not recent:
+        add("warn", "filing", f"no answer filed back in 30 days ({len(filed)} in queries/ + comparisons/ in all). "
+                              "When an answer takes real work, file it as a page (SKILL.md, Core rules)")
+
+    # --- search (Karpathy: the index is enough to ~hundreds of pages; then a search tool)
+    log_text = (wiki / "log.md").read_text(encoding="utf-8", errors="replace") if (wiki / "log.md").exists() else ""
+    misses = len(re.findall(r"^## \[[^\]]+\] lint \| missed", log_text, re.M))
+    if len(pages) > s["search_hint_pages"] or misses:
+        why = (f"{len(pages)} pages (> {s['search_hint_pages']})" if len(pages) > s["search_hint_pages"]
+               else f"{misses} search(es) missed a page that was there (log.md)")
+        add("warn", "search", f"{why}: the index alone is no longer enough. Add search as Karpathy suggests: "
+                              "qmd (https://github.com/tobi/qmd, local keyword + semantic search with re-ranking, "
+                              "CLI and MCP) or a small search script; see references/operations.md § Search")
 
     # --- subtypes, budget, schema
     for name, tpl in subs.items():
@@ -791,15 +984,17 @@ def cmd_check(wiki: Path, args) -> int:
             print(f"[{tag}] {msg}")
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
-    order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index",
-             "owner", "update", "secret", "budget", "subtype", "tag", "contested", "stale", "unknown", "orphan", "size", "guide"]
+    order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index", "agents",
+             "owner", "update", "secret", "budget", "search", "filing", "subtype", "tag", "contested", "stale",
+             "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
     for sev, tag, msg in issues:
         print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")
     errors = sum(1 for i in issues if i[0] == "error")
     warns = len(issues) - errors
     print(f"\n{len(pages)} page(s); {errors} error(s), {warns} warning(s); index {total_entries} entries "
-          f"({root_entries} in index.md, limit {s['index_max_entries']}); SCHEMA {schema_lines}/{s['schema_max_lines']} lines")
+          f"({root_entries} in index.md, limit {s['index_max_entries']}); SCHEMA {schema_lines}/{s['schema_max_lines']} lines; "
+          f"answers filed back {len(filed)} ({len(recent)} in 30 days)")
     return 1 if errors or (args.strict and warns) else 0
 
 
@@ -935,8 +1130,8 @@ def _log(wiki: Path, action: str, title: str, details=()) -> None:
 
 
 SKELETONS = {
-    "entity": "# {title}\n\n## Summary\n\n## Change log\n\n- {date} created\n\n## Related\n",
-    "concept": "# {title}\n\n## Current understanding\n\n## Sources\n\n## Change log\n\n- {date} created\n\n## Related\n",
+    "entity": "# {title}\n\n## Summary\n\n## Related\n",
+    "concept": "# {title}\n\n## Current understanding\n\n## Sources\n\n## Related\n",
     "comparison": "# {title}\n\n## Compared\n\n| | | |\n|---|---|---|\n\n## Conclusion\n\n## Sources\n\n## Related\n",
     "query": "# {title}\n\n## Question\n\n## Answer\n\n## Based on\n\n## Related\n",
     "source": "# {title}\n\n## What it says\n\n## Pages updated\n\n## Original\n\n- raw: \n",
@@ -1017,7 +1212,7 @@ INDEX_SECTIONS = {
 }
 
 
-# name, title, index line, body of the page init lists in agent_start_pages
+# name, title, index line, body of the page init sets as agent_preferences_page
 PREFS_PAGE = {
     "zh": ("我的做事习惯", "我的做事习惯", "我希望 AI 怎么和我配合；每次开工先读",
            "> 每次开工先读这一页。我说过的做事偏好、规矩，一条一行记在这里，写明哪天说的。\n\n## 偏好\n"),
@@ -1034,8 +1229,6 @@ def cmd_init(wiki: Path, args) -> int:
     wiki.mkdir(parents=True, exist_ok=True)
     for d in PAGE_DIRS + ("raw",):
         (wiki / d).mkdir(exist_ok=True)
-    if args.inbox:
-        (wiki / args.inbox).mkdir(exist_ok=True)
     date = today().isoformat()
     tpl = SKILL_DIR / "references" / "schema-template.md"
     body = ""
@@ -1043,7 +1236,7 @@ def cmd_init(wiki: Path, args) -> int:
         m = re.search(r"<!-- BEGIN SCHEMA -->\n(.*?)<!-- END SCHEMA -->", tpl.read_text(encoding="utf-8"), re.S)
         body = m.group(1) if m else ""
     settings = (f"---\nmanaged_by: {PRODUCT}\nrequires_skill: {TOOL_VERSION}\nlanguage: {lang}\n"
-                f"inbox_dir: {args.inbox or ''}\nagent_start_pages: [concepts/{PREFS_PAGE[lang][0]}.md]\n"
+                f"agent_preferences_page: concepts/{PREFS_PAGE[lang][0]}.md\n"
                 f"created: {date}\nupdated: {date}\n---\n\n")
     (wiki / "SCHEMA.md").write_text(settings + (body or "# Wiki rules\n\nFill in from the init interview.\n"),
                                     encoding="utf-8")
@@ -1054,9 +1247,9 @@ def cmd_init(wiki: Path, args) -> int:
         idx += ["", f"## {label} <!-- section: {sec} -->"]
     (wiki / "index.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
     (wiki / "log.md").write_text(("# 日志\n" if lang == "zh" else "# Log\n"), encoding="utf-8")
-    # standing preferences: one page every session reads first (the pointer names it), so a preference
-    # the user states once keeps applying. Karpathy keeps conventions in the always-loaded CLAUDE.md;
-    # our always-loaded part is the pointer, so the page has to be listed there.
+    # standing preferences: one page whose whole text `register` copies into the pointer, so a preference
+    # the user states once is in every session. Karpathy keeps conventions in the always-loaded CLAUDE.md;
+    # the page stays the one place they are edited.
     name, ptitle, summary, body = PREFS_PAGE[lang]
     (wiki / "concepts" / f"{name}.md").write_text(
         f"---\ntitle: {ptitle}\ntype: concept\ncreated: {date}\nupdated: {date}\ntags: []\n---\n\n# {ptitle}\n\n{body}\n",
@@ -1099,6 +1292,8 @@ def cmd_where(wiki: Path, args) -> int:
     if state == "ok":
         for name, path in agent_files().items():
             print(f"pointer in {name} ({path}): {pointer_state(path, wiki)}")
+        for tool, files, copies, total, _ in load_report(Path.cwd()):
+            print(f"{tool} in this folder loads {total} lines from {len(files)} file(s); pointer copies: {copies}")
     return 0 if state == "ok" else 2
 
 
@@ -1126,52 +1321,7 @@ def cmd_register(wiki: Path, args) -> int:
 
 
 # ---------------------------------------------------------------------------
-# inbox
-
-def _git(wiki: Path, *a: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(wiki), "-c", "core.quotePath=false", *a], capture_output=True, text=True)
-
-
-def cmd_inbox(wiki: Path, args) -> int:
-    s = load_settings(wiki)
-    box = str(s["inbox_dir"]).strip().strip("/")
-    if not box:
-        if not args.notify:
-            print("inbox is off for this wiki (set inbox_dir in SCHEMA.md to enable).")
-        return 0
-    review_re = re.compile(rf"^## \[\d{{4}}-\d{{2}}-\d{{2}}\] review \| {re.escape(box)} @([0-9a-f]{{7,40}})", re.M)
-    log = (wiki / "log.md").read_text(encoding="utf-8") if (wiki / "log.md").exists() else ""
-    marks = review_re.findall(log)
-    base = marks[-1] if marks else None
-    if base and _git(wiki, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode != 0:
-        base = None
-    if base:
-        changed = _git(wiki, "diff", "--name-status", base, "HEAD", "--", f"{box}/").stdout.strip()
-    else:
-        changed = "\n".join(f"A\t{f}" for f in _git(wiki, "ls-files", "--", f"{box}/").stdout.splitlines())
-    if not changed:
-        if not args.notify:
-            print(f"no unreviewed changes in {box}/ (last review @{base or 'never'}).")
-        return 0
-    head = _git(wiki, "rev-parse", "--short", "HEAD").stdout.strip()
-    if args.notify:
-        print(f"[inbox] {box}/ has unreviewed changes:\n{changed}\n\n"
-              f"Follow the skill's references/inbox.md: run `wiki-tool.py inbox` to read them, file what fits, "
-              f"report in four parts (filed / suggest filing / can delete from inbox / questions). {box}/ is "
-              f"read-only for you. Then append to log.md: `## [date] review | {box} @{head}`.")
-        return 0
-    print(f"unreviewed: {base or '(never reviewed)'} -> {head}\n\n{changed}\n")
-    if base:
-        diff = _git(wiki, "diff", base, "HEAD", "--", f"{box}/").stdout
-    else:
-        diff = "\n".join(f"===== {f} =====\n" + (wiki / f).read_text(encoding="utf-8", errors="replace")
-                         for f in _git(wiki, "ls-files", "--", f"{box}/").stdout.splitlines())
-    print(diff[:20000] + ("\n… (truncated; read the files directly)" if len(diff) > 20000 else ""))
-    return 0
-
-
-# ---------------------------------------------------------------------------
-# git hooks (self-contained: embed LEAK_CORE, read SCHEMA settings from the committed tree)
+# hooks
 
 HOOK_DRIVER = r'''
 import subprocess, sys
@@ -1180,7 +1330,7 @@ def git(*a):
     return subprocess.run(["git", "-c", "core.quotePath=false", *a], capture_output=True, text=True)
 
 def settings_from(schema_text):
-    pats, exempt, inbox, key = [], [], "", None
+    pats, exempt, key = [], [], None
     global SECRETS_WARN
     SECRETS_WARN = False
     if schema_text.startswith("---"):
@@ -1192,24 +1342,17 @@ def settings_from(schema_text):
                     line.strip()[2:].strip().strip("'\""))
             elif ":" in line:
                 key, val = (x.strip() for x in line.split(":", 1))
-                if key == "inbox_dir":
-                    inbox = val.split(" #")[0].strip().strip("'\"").strip("/")
                 if key == "secrets_policy":
                     SECRETS_WARN = val.split(" #")[0].strip().strip("'\"").lower() == "warn"
-    return pats, exempt, inbox
+    return pats, exempt
 
 TEXT = (".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml", ".env", ".conf", ".ini", ".toml")
 SECRETS_WARN = False
 
 def scan(files, read):
-    """Return (leaks, inbox_touches)."""
-    pats, exempt, inbox = settings_from(read("SCHEMA.md") or "")
-    leaks = touches = 0
-    if PROTECT_INBOX and inbox:
-        for f in files:
-            if f == inbox or f.startswith(inbox + "/"):
-                print(f"[INBOX] {f}: {inbox}/ is the user's manuscript inbox; this checkout may only read it")
-                touches += 1
+    """Return the number of leaks."""
+    pats, exempt = settings_from(read("SCHEMA.md") or "")
+    leaks = 0
     for f in files:
         if not f.lower().endswith(TEXT) or any(f == e or f.startswith(e.rstrip("/") + "/") for e in exempt):
             continue
@@ -1219,13 +1362,13 @@ def scan(files, read):
             else:
                 print(f"[LEAK] {f} looks like {label}: {prefix}…")
                 leaks += 1
-    return leaks, touches
+    return leaks
 
 def main(kind):
-    leaks = touches = 0
+    leaks = 0
     if kind == "pre-commit":
         files = git("diff", "--cached", "--name-only", "--diff-filter=ACMRD").stdout.splitlines()
-        leaks, touches = scan(files, lambda f: git("show", f":{f}").stdout if git("cat-file", "-e", f":{f}").returncode == 0 else "")
+        leaks = scan(files, lambda f: git("show", f":{f}").stdout if git("cat-file", "-e", f":{f}").returncode == 0 else "")
     else:
         for line in sys.stdin:
             old, new, _ref = line.split()
@@ -1236,19 +1379,16 @@ def main(kind):
                 files = git("ls-tree", "-r", "--name-only", new).stdout.splitlines()
             else:
                 files = git("diff", "--name-only", "--diff-filter=ACMR", old, new).stdout.splitlines()
-            l, t = scan(files, lambda f, n=new: git("show", f"{n}:{f}").stdout if git("cat-file", "-e", f"{n}:{f}").returncode == 0 else "")
-            leaks, touches = leaks + l, touches + t
+            leaks += scan(files, lambda f, n=new: git("show", f"{n}:{f}").stdout if git("cat-file", "-e", f"{n}:{f}").returncode == 0 else "")
     if leaks:
         print("\nRejected: plaintext secrets found. Keep values in a secret store and write a pointer "
               "(env:NAME, 1password:..., keychain:...) on the page.")
-    if touches:
-        print("\nRejected: changes to the inbox folder. Undo them (git restore --staged <file>) and commit again.")
-    if leaks or touches:
+    if leaks:
         sys.exit(1)
 '''
 
 
-def install_hook(target: Path, kind: str, force: bool, protect_inbox: bool = False) -> int:
+def install_hook(target: Path, kind: str, force: bool) -> int:
     if target.exists() and not force:
         alt = target.with_name(target.name + ".llm-wiki-ytplus")
         print(f"{target} already exists; wrote {alt.name} instead. Merge it by hand or rerun with --force "
@@ -1258,7 +1398,7 @@ def install_hook(target: Path, kind: str, force: bool, protect_inbox: bool = Fal
         target.rename(target.with_name(target.name + ".bak"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"#!/usr/bin/env python3\n# {kind} hook generated by {PRODUCT} {TOOL_VERSION} wiki-tool.py; "
-                      f"self-contained leak scan.\n{LEAK_CORE}\nPROTECT_INBOX = {protect_inbox!r}\n{HOOK_DRIVER}\n"
+                      f"self-contained leak scan.\n{LEAK_CORE}\n{HOOK_DRIVER}\n"
                       f"main({kind!r})\n", encoding="utf-8")
     target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     print(f"installed {kind} hook: {target}")
@@ -1267,12 +1407,11 @@ def install_hook(target: Path, kind: str, force: bool, protect_inbox: bool = Fal
 
 def cmd_hook(wiki: Path, args) -> int:
     if args.bare:
-        return install_hook(Path(args.bare).expanduser() / "hooks" / "pre-receive", "pre-receive", args.force,
-                            args.protect_inbox)
+        return install_hook(Path(args.bare).expanduser() / "hooks" / "pre-receive", "pre-receive", args.force)
     if not (wiki / ".git").is_dir():
         print(f"{wiki} is not a git repository (git init first, or use --bare for a server repo)", file=sys.stderr)
         return 2
-    return install_hook(wiki / ".git" / "hooks" / "pre-commit", "pre-commit", args.force, args.protect_inbox)
+    return install_hook(wiki / ".git" / "hooks" / "pre-commit", "pre-commit", args.force)
 
 
 # ---------------------------------------------------------------------------
@@ -1286,7 +1425,6 @@ def main() -> int:
 
     p = sub.add_parser("init", help="scaffold a new wiki")
     p.add_argument("--lang", default="en", choices=sorted(INDEX_SECTIONS))
-    p.add_argument("--inbox", default="", help="enable a manuscript inbox with this folder name")
     p.add_argument("--git", action="store_true", help="git init and install the pre-commit leak hook")
     p.set_defaults(func=cmd_init)
 
@@ -1303,12 +1441,8 @@ def main() -> int:
     p = sub.add_parser("check", help="mechanical lint")
     p.add_argument("--leak-only", action="store_true", help="only the plaintext-secret scan")
     p.add_argument("--strict", action="store_true", help="warnings also fail")
-    p.add_argument("--all", action="store_true", help="list allowed secrets in raw/ and the inbox one by one")
+    p.add_argument("--all", action="store_true", help="list allowed secrets in raw/ one by one")
     p.set_defaults(func=cmd_check)
-
-    p = sub.add_parser("inbox", help="unreviewed changes in the manuscript inbox")
-    p.add_argument("--notify", action="store_true", help="print a task message only when there are changes")
-    p.set_defaults(func=cmd_inbox)
 
     p = sub.add_parser("index", help="index maintenance")
     p.add_argument("action", choices=["split", "merge"])
@@ -1319,8 +1453,6 @@ def main() -> int:
     p.add_argument("action", choices=["install"])
     p.add_argument("--bare", help="install pre-receive into this bare repository instead")
     p.add_argument("--force", action="store_true")
-    p.add_argument("--protect-inbox", action="store_true",
-                   help="also reject changes to the inbox folder (install in the agent's checkout)")
     p.set_defaults(func=cmd_hook)
 
     p = sub.add_parser("where", help="show which wiki is used and why")

@@ -26,7 +26,6 @@ agents). When talking to the user, always use these names with the path in paren
 | `sources/` | 资料摘要 | Source notes | one summary per material handed in |
 | `raw/` | 原件 | Originals | the materials themselves, never edited |
 | `overview.md` | 总览 | Overview | one-page summary (optional) |
-| inbox folder | 手稿区 | Inbox | where the user writes freely (optional) |
 
 ## The guide — five sections
 

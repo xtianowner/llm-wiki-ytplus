@@ -19,6 +19,7 @@
 - [[wireguard-flaky]] — WireGuard 时通时断的排查顺序
 
 ## 对比 <!-- section: comparisons -->
+- [[vps-yearly-cost]] — 三台 VPS 一年各花多少钱（问答存回来的对比）
 
 ## 问答 <!-- section: queries -->
 

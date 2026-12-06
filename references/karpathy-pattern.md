@@ -1,7 +1,8 @@
 # Karpathy's LLM Wiki, and what this skill adds
 
 Source: Andrej Karpathy, "LLM Wiki" idea file —
-https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
+https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f (a copy is in this folder:
+`karpathy-llm-wiki.md`, Chinese translation `karpathy-llm-wiki.zh.md`)
 Built on the Hermes Agent `llm-wiki` skill (MIT). Read the gist itself when in doubt; this page is
 a checklist, not a replacement.
 
@@ -32,7 +33,6 @@ a checklist, not a replacement.
 2. **Sensitive data in three tiers**: plain, masked, pointer.
 3. **Several agents, one wiki**: re-read before editing, verify after.
 4. **Structure changes need a yes**: the concrete form of "co-evolve the schema with the user".
-5. **Optional manuscript inbox**: a raw folder the human writes in freely; the agent only reads.
 6. **A tag table, taken from Hermes `llm-wiki`.** The gist only mentions tags in passing (Dataview
    over frontmatter). Hermes lists 10–20 tags in the schema and lints for tags outside it; this
    skill does the same and also flags tags that repeat a category.
@@ -41,8 +41,10 @@ a checklist, not a replacement.
 ## Deliberate differences
 
 - **Facts told in chat have no original.** The gist makes raw sources the source of truth; "hk01 is
-  renewed" never becomes a file, so the record page holds the current value. Every field change
-  therefore writes a Change log line with its source, keeping facts traceable.
+  renewed" never becomes a file, so the record page holds the current value. The old value and the
+  source go in the commit message and one log line, as the gist's "version history for free" (git)
+  and log. Until 0.1.12 they also went on the page; that made every session that opened the page
+  read values that were no longer true, so 0.1.13 keeps pages to the current value only.
 - **The schema is split in two.** Procedures shared by every wiki live in the skill; this wiki's own
   conventions live in `SCHEMA.md`, so upgrading the skill never overwrites them.
 - **Large media may live beside the wiki.** The gist keeps images in `raw/assets/` and so does this
@@ -50,8 +52,12 @@ a checklist, not a replacement.
   sit in a repository of their own; the transcript is the original in `raw/`, and the summary page
   says where the audio is.
 - **A pointer in every agent's instruction file.** The gist's schema *is* CLAUDE.md / AGENTS.md, so
-  every session reads it. Here the procedures live in a skill, which loads only when triggered, so
-  `register` writes a few lines into those files: where the wiki is, look there first, originals
-  only on demand.
+  every session reads it. That works because his agent is opened in the wiki to work on the wiki.
+  People who use their agent everywhere would pay for the whole schema in every unrelated session,
+  so here the procedures live in a skill (loaded when the work is on the wiki) and `register` writes
+  into those files only what every session needs: where the wiki is, look there first, file good
+  answers back, originals only on demand, and the whole preferences page. One copy per tool, and
+  `check` measures what each tool loads (a pointer read twice, the same paragraph from two files,
+  more than ~200 lines).
 - **Read by task, not everything at start.** Query reads the index only; edits add SCHEMA; the log
   is grepped. Long-lived wikis pay this cost on every new task.

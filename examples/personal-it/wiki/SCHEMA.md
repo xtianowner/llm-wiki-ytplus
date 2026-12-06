@@ -2,7 +2,6 @@
 managed_by: llm-wiki-ytplus
 requires_skill: 0.1.0
 language: zh
-inbox_dir:
 created: 2026-11-30
 updated: 2026-11-30
 leak_patterns:

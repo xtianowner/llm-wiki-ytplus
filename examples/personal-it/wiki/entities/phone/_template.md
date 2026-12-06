@@ -14,8 +14,4 @@ registered_on: []     # services this number is bound to
 
 ## 绑定了哪些服务
 
-## 变更记录
-
-- {date} 登记
-
 ## 相关

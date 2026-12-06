@@ -39,8 +39,7 @@ python3 <skill>/scripts/wiki-tool.py hook install --bare /srv/repos/wiki.git # p
 ```
 
 Hosted services usually do not allow custom server hooks; then install the pre-commit hook in
-every clone. Add `--protect-inbox` in the agent's clone so it can never commit changes to the
-user's inbox folder (do not use it in the user's own clone). A local hook can be skipped with
+every clone. A local hook can be skipped with
 `git commit --no-verify` — never do that.
 
 The generated hook is self-contained: it embeds the leak scan and reads `leak_patterns` /

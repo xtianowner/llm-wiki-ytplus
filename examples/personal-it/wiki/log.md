@@ -15,3 +15,5 @@
 
 ## [2026-11-30] create | entities/email/gmail-main, entities/phone/cm-0000
 - 用户声明新类别：邮箱、手机号（本库规则已登记）
+
+## [2026-11-30] query | 几台机器一年花多少 → comparisons/vps-yearly-cost

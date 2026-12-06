@@ -23,6 +23,12 @@ I have many VPSs, domains, API tokens and accounts, and wanted an agent to look 
 
 So every new task began with re-explaining the same things. This skill adds records and a few maintenance rules on top of Karpathy's pattern and the Hermes Agent skill. None of it is specific to servers — a law firm tracks cases, a contractor tracks workers — so here it is, generalised.
 
+## Start here
+
+1. Read Karpathy's [LLM Wiki](references/karpathy-llm-wiki.md) itself (a copy of the gist; [中文翻译](references/karpathy-llm-wiki.zh.md)). Ten minutes; everything below builds on it.
+2. Read what this version adds and why: the next section, then the [claim-by-claim comparison](references/karpathy-pattern.md).
+3. Install it (Quick start) and tell your agent "start a wiki". The user guide it writes for your wiki is the manual.
+
 ## Why it is public, and what is different
 
 **Why public.** I run this every day on my own wiki: people, projects, machines, chat exports, a full day of voice recordings. Every rule in it exists because something went wrong in real use, and the changelog says what. Publishing it lets you start from there instead of from a blank page. My own wiki stays private; this repository holds the method only, and every release is exported from the working copy and scanned so that none of my data ships with it.
@@ -33,7 +39,11 @@ So every new task began with re-explaining the same things. This skill adds reco
 |---|---|
 | Things you own that change (an IP, a renewal date, a phone number) | records with fields; a changed fact replaces the old one |
 | Passwords and personal data | three tiers, a scan, a git hook |
-| A new session that does not know the wiki exists | a few lines written into each agent tool's instruction file |
+| A new session that does not know the wiki exists | a few lines written into each agent tool's instruction file, your working preferences included |
+| Instructions that eat the context of every session | one copy per tool, budgets checked (pointer, preferences, everything a tool loads), duplicates reported |
+| Old values on a page pulling the agent off course | pages hold the current value only; the old one is in git |
+| Good answers lost in chat history | answers that took real work are filed back as pages, and `check` notices when none are |
+| A wiki outgrowing its index | `check` says when (500 pages, or a search that missed) and how, as the gist suggests |
 | Originals growing until they flood the agent's context | originals are opened only where a page cites them |
 | Several agents and machines writing at once | one private online copy, pull before writing |
 | Someone who is not a developer | a setup interview, a user guide in every wiki, replies that say where things went |
@@ -43,12 +53,12 @@ So every new task began with re-explaining the same things. This skill adds reco
 ## Features
 
 - **The original pattern, kept**: immutable sources, an agent-owned wiki; ingest, query, lint; index and log; good answers filed back. [Claim-by-claim comparison](references/karpathy-pattern.md)
-- **Records**: categories you name, each with a field template; changed facts are replaced, the old value kept as one change-log line
+- **Records**: categories you name, each with a field template; changed facts are replaced, the old value kept in git, not on the page
 - **Sensitive data in three tiers**: plain, masked (`138****1234`), pointer-only; lint scan and a git hook
 - **Several machines and agents**: one central repo, pull before writing; the log merges without conflicts
 - **Cheap to start a task**: a query reads the index first — one line per page, split into section indexes only past 200 entries
 - **Readable for humans**: every wiki gets a user guide, and every write says where it went
-- **Every session knows the wiki exists**: registering a wiki writes a short pointer into the instruction file Claude Code, Codex and Gemini CLI load on every session — where the wiki is, and to search it before answering about your people and projects. Installed a new tool later? Run `register` again
+- **Every session knows the wiki exists**: registering a wiki writes a short pointer into the instruction file Claude Code, Codex and Gemini CLI load on every session — where the wiki is, to search it before answering about your people and projects, and your working preferences — once per tool, within a line budget. A tool installed later is picked up at the next session
 
 ## Quick start
 
@@ -86,7 +96,8 @@ Records are grouped into the categories you name ("projects", "servers"); "which
 
 | You say / do | It goes to |
 |---|---|
-| "hk01 changed its IP" | Records › VPS › hk01, field `ip`; the old value and its source in the change log |
+| "hk01 changed its IP" | Records › VPS › hk01, field `ip`; the old value and its source in the commit message |
+| "Which of my machines costs most per year?" | an answer, and — since it took three pages to work out — a comparison page filed back |
 | "Note how we fixed this" | Knowledge › a new or existing page |
 | hand in a renewal email or a contract | original + source note + every affected record |
 | "What renews next month?" | an answer citing the pages it used |
@@ -97,8 +108,8 @@ A wiki is a plain markdown folder; open it in Obsidian or any editor. See the co
 
 - **Secrets**: `wiki-tool.py hook install` adds a git hook — a small script git runs before every commit — that rejects plaintext secrets. A private wiki can set `secrets_policy: warn` to store them anyway. See [sensitive-data](references/sensitive-data.md)
 - **Several machines**: one central git repository, every machine syncs only with it. See [git-and-remote](references/git-and-remote.md)
-- **Recommended skills**: other people's skills we tried in real work and found worth installing next to a wiki, such as Douyin's official CLI (brings your own videos' transcripts into the wiki). Each comes from its publisher's official installer: `python3 install.py --with douyin-open-cli`. The list, how a skill gets on it, and what each one does and touches: [recommended-skills](references/recommended-skills.md)
-- **Workflows**: routines we run on top of a wiki every day — a day of voice recordings turned into one reviewed page, chats and what you told your agents kept as sources. The routines, not device-specific scripts: [workflows](references/workflows.md)
+- **What we share on top of it**: [YXTian-shared](https://github.com/xtianowner/YXTian-shared) is what this method looks like after long daily use — methods, reading notes, lessons, skills we tested and found worth installing next to a wiki, and the scripts we use to bring in recordings, Feishu and agent conversations. Take what fits
+- **Any source**: recordings, chat exports, what you told your agents, files from any app — your own agent gets them out and files them the same way; and a day of material can become one reviewed page: [workflows](references/workflows.md)
 - **Make it yours**: rename it, change limits and rules, edit the skill itself; `install.py` backs up your edits on update
 
 ## Credits and license

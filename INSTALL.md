@@ -17,14 +17,7 @@ python3 "<a temporary folder>/llm-wiki-ytplus/install.py"
 The installer copies the skill into every agent tool it finds (Claude Code, Codex, Hermes) and prints
 where. `--help` lists the options. Later updates: `wiki-tool.py update`, or rerun the installer.
 
-## 2. Offer the recommended skills
-
-`references/recommended-skills.md` lists other skills we tested and found worth adding next to a
-wiki (for example the official Douyin CLI, which brings in the user's own video transcripts). Say in
-one or two lines what each one is for and what it touches; install only the ones the user wants:
-`python3 install.py --with <name>`.
-
-## 3. Set up the wiki
+## 2. Set up the wiki
 
 The skill takes over from here: tell the user it is installed, then follow its `SKILL.md`.
 
@@ -36,7 +29,7 @@ The skill takes over from here: tell the user it is installed, then follow its `
 `init` and `register` print which tools' always-loaded instruction files now point at the wiki
 (Claude Code, Codex, Gemini CLI are detected). **If the tool you are running in is not among them,
 this part is yours, not the user's.** The goal: every later session of your tool knows where the wiki
-is, looks there before answering about the user's people and projects, and reads the start pages.
+is, looks there before answering about the user's people and projects, reads the start pages, and has the user's working preferences in front of it. Then make sure your tool reads the pointer once, and does not load far more than 200 lines of instructions by itself (`SKILL.md`, "Context is the first budget").
 You know your own tool: find what it loads in every session (an instruction file, a rules folder,
 its memory, a persona file), check nothing overrides it, and put the pointer there —
 `register --agent-file <path>` for a file, `register --print` for the text otherwise. If the usual
@@ -47,8 +40,9 @@ own work: read back what you wrote, and if you can start a fresh session, ask it
 A skill loads only in new sessions, so a tool already open may not see it until the user starts a
 new conversation; say so if it applies.
 
-## 4. Tell the user
+## 3. Tell the user
 
 End with the five-line plain report in `references/init-interview.md` § Telling the user: where the
 wiki is online and on this computer, what to say from now on, how to use it on another computer.
-Add a line for each recommended skill installed and its next step (e.g. "log in to Douyin").
+If they ask what else is worth installing, or want ready-made scripts for recordings, Feishu or their
+agent conversations: https://github.com/xtianowner/YXTian-shared

@@ -16,7 +16,10 @@ not apply rather than leaving them empty.
 | `managed_by` | `llm-wiki-ytplus` | which skill may write this wiki; other wiki skills treat it as read-only |
 | `requires_skill` | tool version at init | an agent with an older skill reads but does not write |
 | `language` | `en` | language for headings, the user guide and replies |
-| `inbox_dir` | empty | manuscript inbox folder; empty = off (see `inbox.md`) |
+| `agent_preferences_page` | the page `init` made | its whole text is copied into every tool's always-loaded instruction file (`register`) |
+| `agent_start_pages` | — | further pages the pointer tells every session to open first |
+| `preferences_max_lines` / `pointer_max_lines` / `loaded_max_lines` | 80 / 100 / 200 | context budgets `check` enforces: the preferences page, the whole pointer, everything one tool loads by itself |
+| `search_hint_pages` | 500 | past this many pages `check` says to add search (Karpathy: the index works to ~hundreds of pages) |
 | `index_max_entries` / `section_max_entries` | 200 / 50 | index limits checked by `check` (Hermes `llm-wiki` practice) |
 | `schema_max_lines` | 200 | SCHEMA.md limit (Anthropic: always-loaded files under ~200 lines) |
 | `max_subtypes` | 8 | entity categories above this trigger a warning |

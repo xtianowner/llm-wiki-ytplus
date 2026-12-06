@@ -19,10 +19,6 @@ used_for: [Cloudflare, GitHub]
 
 - 注册 Cloudflare、GitHub；找回手机号是 [[cm-0000]]
 
-## 变更记录
-
-- 2026-11-30 登记
-
 ## 相关
 
 - [[cm-0000]]

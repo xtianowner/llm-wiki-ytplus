@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.1.13 — 2026-12-06
+
+Found by measuring what the agents on one machine actually load at the start of a session, and by
+re-reading Karpathy's gist with the user: Claude Code read the wiki pointer twice, Codex loaded 191
+lines of an old configuration that contradicted the wiki, and in two weeks of daily use not one
+answer had been filed back.
+
+- **One copy per tool, and a budget.** Claude Code reads its own `CLAUDE.md` and, as a project file,
+  `~/.claude/CLAUDE.md` in any session started under home; with `$CLAUDE_CONFIG_DIR` set, `register`
+  wrote the pointer into both and every such session read it twice. It now writes one copy
+  (`~/.claude/CLAUDE.md`) and removes the others, including a `CLAUDE.md` once given to `register --agent-file` (another account's folder, even a retired one). `check` works out what Claude Code, Codex and
+  Gemini CLI load in a session started in your home, the current folder and the wiki, and reports a
+  pointer read twice, a paragraph that comes in from two files, and more than 200 lines loaded
+  (`loaded_max_lines`). For any other tool the agent checks what it loaded itself (SKILL.md).
+- **Your working preferences in every session.** New setting `agent_preferences_page` (set by `init`):
+  the page's whole text is copied into the pointer, so a preference you state once is in front of
+  every session without opening a file — Karpathy keeps conventions in the always-loaded
+  `CLAUDE.md` / `AGENTS.md`; the page stays the one place to edit it. Budgets: 80 lines for the page,
+  100 for the whole pointer; `register` and the start of a session refresh the copy.
+- **Answers that took real work are filed back.** The pointer itself now says so (most questions are
+  asked in sessions where the skill is not loaded, which is why nothing was filed): read three or more
+  pages, compared or judged, or likely to be asked again → merge into the topic's page or write one
+  in `comparisons/` / `queries/`, and say where. `check` reports how many were filed and warns after
+  30 days of use with none.
+- **Pages hold the current value only.** No change log on the page: the old value and its source go
+  in the commit message and one log line; `git log -p <page>` is the history. Old values on a page
+  were read by every session that opened it. A dispute (two sources, no decision) is still flagged on
+  the page until the user decides, as the gist says. `new` no longer adds a Change log section.
+- **Search when the index is not enough.** `check` says so past 500 pages (`search_hint_pages`) or
+  when `log.md` records searches that missed a page (`lint | missed: …`), and points to the gist's
+  answer: qmd or a small search script (`operations.md` § Search). Display tools (graph view,
+  Dataview, Marp) are left out: they do not help the agent find anything.
+- **Karpathy's gist is in the repository**, with a Chinese translation (`references/karpathy-llm-wiki.md`,
+  `.zh.md`), and the README starts with where to begin reading.
+- **Sources of any kind** (`references/workflows.md`): the user's own agent gets the original out of
+  wherever it is — recordings, chats, agent conversations, any app's export — and files it the same way.
+- **Moved out: recommended skills** (`references/recommended-skills.md`, `install.py --with douyin-open-cli`).
+  This repository is the method only; skills worth installing next to a wiki, collector scripts and
+  shared material now live in [YXTian-shared](https://github.com/xtianowner/YXTian-shared), which
+  changes often without asking every user to update. `--with personal-it` stays.
+- **Removed: the manuscript inbox** (`inbox` command, `inbox_dir`, `hook --protect-inbox`,
+  `references/inbox.md`). Nobody used it; a note the user writes is a source like any other.
+- Existing wikis: delete the Change log sections from pages (history is in git); set
+  `agent_preferences_page` to your preferences page (and drop it from `agent_start_pages`); remove
+  `inbox_dir`; run `wiki-tool.py register` on each machine and read what `check` says under
+  `[agents]` and `[budget]`.
+
 ## 0.1.12 — 2026-12-06
 
 People use several agent tools, and add more later. We detect three; the list will never be complete, and the agent in front of the user already knows its own tool.

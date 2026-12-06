@@ -44,8 +44,9 @@ VPS_TEMPLATE = textwrap.dedent("""\
 
 
 def run(wiki, *args, cwd=None):
+    # cwd outside the real home: `check` reads the instruction files above the working folder
     p = subprocess.run([sys.executable, str(TOOL), "--wiki", str(wiki), *args],
-                       capture_output=True, text=True, env=GIT_ENV, cwd=cwd)
+                       capture_output=True, text=True, env=GIT_ENV, cwd=cwd or tempfile.gettempdir())
     return p.returncode, p.stdout + p.stderr
 
 
@@ -70,7 +71,7 @@ class WikiToolTest(unittest.TestCase):
         self.home.mkdir()
         GIT_ENV["HOME"] = GIT_ENV["USERPROFILE"] = str(self.home)
         self.wiki = Path(self.tmp.name) / "wiki"
-        rc, out = run(self.wiki, "init", "--lang", "zh", "--inbox", "inbox", "--git")
+        rc, out = run(self.wiki, "init", "--lang", "zh", "--git")
         self.assertEqual(rc, 0, out)
 
     def tearDown(self):
@@ -97,7 +98,7 @@ class WikiToolTest(unittest.TestCase):
     def test_init_scaffold(self):
         for f in ("SCHEMA.md", "index.md", "log.md", "使用说明.md"):
             self.assertTrue((self.wiki / f).exists(), f)
-        for d in ("entities", "concepts", "comparisons", "queries", "sources", "raw", "inbox"):
+        for d in ("entities", "concepts", "comparisons", "queries", "sources", "raw"):
             self.assertTrue((self.wiki / d).is_dir(), d)
         self.assertIn("managed_by: llm-wiki-ytplus", (self.wiki / "SCHEMA.md").read_text(encoding="utf-8"))
         self.assertIn("<!-- section: entities -->", (self.wiki / "index.md").read_text(encoding="utf-8"))
@@ -200,7 +201,7 @@ class WikiToolTest(unittest.TestCase):
     def test_plain_fields_respects_user_choice(self):
         self.make_hk01(phone="13812345678")
         schema = self.wiki / "SCHEMA.md"
-        schema.write_text(schema.read_text(encoding="utf-8").replace("inbox_dir:", "plain_fields: [phone]\ninbox_dir:", 1),
+        schema.write_text(schema.read_text(encoding="utf-8").replace("agent_preferences_page:", "plain_fields: [phone]\nagent_preferences_page:", 1),
                           encoding="utf-8")
         rc, out = run(self.wiki, "check", "--leak-only")
         self.assertEqual(rc, 0, out)
@@ -218,20 +219,20 @@ class WikiToolTest(unittest.TestCase):
 
     def test_secrets_policy_warn_allows_but_lists(self):
         schema = self.wiki / "SCHEMA.md"
-        schema.write_text(schema.read_text(encoding="utf-8").replace("inbox_dir:", "secrets_policy: warn\ninbox_dir:", 1),
+        schema.write_text(schema.read_text(encoding="utf-8").replace("agent_preferences_page:", "secrets_policy: warn\nagent_preferences_page:", 1),
                           encoding="utf-8")
         self.make_hk01(secret_ref="hunter2pass")
         (self.wiki / "raw" / "creds.md").write_text("password=Sup3rSecret!\n", encoding="utf-8")
-        (self.wiki / "inbox" / "note.md").write_text("key sk-abcdefghijklmnopqrstu\n", encoding="utf-8")
+        (self.wiki / "raw" / "note.md").write_text("key sk-abcdefghijklmnopqrstu\n", encoding="utf-8")
         rc, out = run(self.wiki, "check")
         self.assertEqual(rc, 0, out)
-        # originals (raw/, inbox) are counted in one line; pages are still listed one by one
+        # originals in raw/ are counted in one line; pages are still listed one by one
         self.assertNotIn("[secret] raw/creds.md", out)
-        self.assertIn("2 likely secret(s) in 2 original file(s) under raw/, inbox/", out)
+        self.assertIn("2 likely secret(s) in 2 original file(s) under raw/", out)
         self.assertIn("[secret] entities/vps/hk01.md field `secret_ref`", out)
         rc, out = run(self.wiki, "check", "--all")
         self.assertIn("[secret] raw/creds.md", out)
-        self.assertIn("[secret] inbox/note.md", out)
+        self.assertIn("[secret] raw/note.md", out)
         rc, out = run(self.wiki, "check", "--leak-only")
         self.assertEqual(rc, 0, out)
         git(self.wiki, "add", "-A")
@@ -242,7 +243,7 @@ class WikiToolTest(unittest.TestCase):
     def test_custom_leak_pattern_and_exempt_path(self):
         schema = self.wiki / "SCHEMA.md"
         schema.write_text(schema.read_text(encoding="utf-8").replace(
-            "inbox_dir:", "leak_patterns:\n  - (?<!\\d)1[3-9]\\d{9}(?!\\d)\nleak_exempt_paths:\n  - raw/private\ninbox_dir:", 1),
+            "agent_preferences_page:", "leak_patterns:\n  - (?<!\\d)1[3-9]\\d{9}(?!\\d)\nleak_exempt_paths:\n  - raw/private\nagent_preferences_page:", 1),
             encoding="utf-8")
         (self.wiki / "raw" / "private").mkdir()
         (self.wiki / "raw" / "private" / "a.md").write_text("13812345678\n", encoding="utf-8")
@@ -442,56 +443,10 @@ class WikiToolTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("[LEAK] raw/leak.md", r.stderr)
 
-    def test_protect_inbox_hook(self):
-        git(self.wiki, "add", "-A")
-        git(self.wiki, "commit", "-qm", "init")
-        rc, out = run(self.wiki, "hook", "install", "--force", "--protect-inbox")
-        self.assertEqual(rc, 0, out)
-        (self.wiki / "inbox" / "note.md").write_text("agent wrote this\n", encoding="utf-8")
-        git(self.wiki, "add", "-A")
-        r = git(self.wiki, "commit", "-qm", "agent edits inbox")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("[INBOX] inbox/note.md", r.stdout + r.stderr)
-        self.assertNotIn("plaintext secrets", r.stdout + r.stderr)   # message names the real reason
-        git(self.wiki, "reset", "-q")
-        (self.wiki / "inbox" / "note.md").unlink()
-        run(self.wiki, "new", "concept", "ok-page")
-        git(self.wiki, "add", "-A")
-        r = git(self.wiki, "commit", "-qm", "normal edit")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
     def test_hook_install_keeps_existing_hook(self):
         rc, out = run(self.wiki, "hook", "install")
         self.assertTrue((self.wiki / ".git" / "hooks" / "pre-commit.llm-wiki-ytplus").exists())
         self.assertIn("already exists", out)
-
-    # --- inbox ----------------------------------------------------------------------------
-    def test_inbox_flow(self):
-        git(self.wiki, "add", "-A")
-        git(self.wiki, "commit", "-qm", "init")
-        rc, out = run(self.wiki, "inbox", "--notify")
-        self.assertEqual((rc, out), (0, ""))
-        (self.wiki / "inbox" / "note.md").write_text("jp02 maybe retire\n", encoding="utf-8")
-        git(self.wiki, "add", "-A")
-        git(self.wiki, "commit", "-qm", "note")
-        rc, out = run(self.wiki, "inbox", "--notify")
-        self.assertIn("inbox/note.md", out)
-        rc, out = run(self.wiki, "inbox")
-        self.assertIn("jp02 maybe retire", out)
-        head = git(self.wiki, "rev-parse", "--short", "HEAD").stdout.strip()
-        with (self.wiki / "log.md").open("a", encoding="utf-8") as f:
-            f.write(f"\n## [{dt.date.today().isoformat()}] review | inbox @{head}\n")
-        git(self.wiki, "commit", "-qam", "review")
-        rc, out = run(self.wiki, "inbox", "--notify")
-        self.assertEqual((rc, out), (0, ""))
-
-    def test_inbox_off(self):
-        wiki2 = Path(self.tmp.name) / "w2"
-        run(wiki2, "init")
-        rc, out = run(wiki2, "inbox")
-        self.assertIn("inbox is off", out)
-        rc, out = run(wiki2, "inbox", "--notify")
-        self.assertEqual((rc, out), (0, ""))
 
     # --- agent pointers (0.1.8) ---
 
@@ -514,6 +469,93 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(self.wiki, "register")
         self.assertIn("already there", out)
         self.assertEqual((self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"), codex)
+
+    # --- 0.1.13: one copy per tool, preferences in the pointer, answers filed back, search hint ---
+    def run_env(self, *args, cwd=None, **env):
+        e = {**GIT_ENV, **env}
+        p = subprocess.run([sys.executable, str(TOOL), "--wiki", str(self.wiki), *args],
+                           capture_output=True, text=True, env=e, cwd=cwd or self.tmp.name)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_claude_pointer_written_once_with_config_dir(self):
+        (self.home / ".claude").mkdir()
+        acct = self.home / "acct"
+        acct.mkdir()
+        (acct / "projects").mkdir()
+        # an older version wrote the pointer into both files
+        run(self.wiki, "register")
+        old = (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        (acct / "CLAUDE.md").write_text("# my account notes\n\n" + old, encoding="utf-8")
+        rc, out = self.run_env("check", cwd=self.home, CLAUDE_CONFIG_DIR=str(acct))
+        self.assertIn("reads the wiki pointer 2 times", out)
+        self.assertIn("second copy of the pointer", out)
+        rc, out = self.run_env("register", CLAUDE_CONFIG_DIR=str(acct))
+        self.assertIn("removed: Claude Code would read it twice", out)
+        self.assertEqual((acct / "CLAUDE.md").read_text(encoding="utf-8"), "# my account notes\n")
+        self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8").count("BEGIN llm-wiki-ytplus"), 1)
+        rc, out = self.run_env("check", cwd=self.home, CLAUDE_CONFIG_DIR=str(acct))
+        self.assertNotIn("[agents]", out)
+        rc, out = self.run_env("update", "--quiet", CLAUDE_CONFIG_DIR=str(acct))   # session start does not add it back
+        self.assertNotIn("BEGIN", (acct / "CLAUDE.md").read_text(encoding="utf-8"))
+        # a retired account's folder, registered by hand once: no projects/, no settings.json
+        old_acct = self.home / "old-acct"
+        old_acct.mkdir()
+        (old_acct / "CLAUDE.md").write_text(old, encoding="utf-8")          # written by an older version
+        with (self.home / ".llm-wiki-ytplus" / "agent_files").open("a", encoding="utf-8") as f:
+            f.write(f"{old_acct / 'CLAUDE.md'}\n")
+        rc, out = run(self.wiki, "register")
+        self.assertIn("removed: Claude Code would read it twice", out)
+        self.assertNotIn("BEGIN", (old_acct / "CLAUDE.md").read_text(encoding="utf-8"))
+
+    def test_same_paragraph_in_two_loaded_files_and_budget(self):
+        (self.home / ".claude").mkdir()
+        run(self.wiki, "register")
+        para = "## Rules\n- one\n- two\n- three\n"
+        with (self.home / ".claude" / "CLAUDE.md").open("a", encoding="utf-8") as f:
+            f.write("\n" + para)
+        (self.home / "CLAUDE.md").write_text(para + "\n" + "".join(f"line {i}\n" for i in range(220)), encoding="utf-8")
+        rc, out = self.run_env("check", cwd=self.home)
+        self.assertIn("paragraph(s) twice", out)
+        self.assertIn("lines of instructions in a session started in", out)
+
+    def test_preferences_page_copied_into_pointer_and_kept_short(self):
+        (self.home / ".claude").mkdir()
+        prefs = self.wiki / "concepts" / "我的做事习惯.md"
+        prefs.write_text(prefs.read_text(encoding="utf-8") + "- 卡住三分钟就停下来告诉我（2026-12-06）\n\n## 变更记录\n\n- 旧值不进来\n",
+                         encoding="utf-8")
+        run(self.wiki, "register")
+        text = (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("卡住三分钟就停下来告诉我", text)
+        self.assertNotIn("旧值不进来", text)
+        self.assertIn("file it back", text)
+        prefs.write_text(prefs.read_text(encoding="utf-8").replace("- 卡住三分钟", "".join(f"- 规矩 {i}\n" for i in range(90)) + "- 卡住三分钟"),
+                         encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("is copied into every session", out)
+        self.assertIn("has an outdated pointer", out)            # the copy follows the page
+        rc, out = run(self.wiki, "update", "--quiet")
+        self.assertIn("pointer updated", out)
+        self.assertIn("规矩 89", (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"))
+
+    def test_filing_back_and_search_hint(self):
+        page = self.wiki / "concepts" / "我的做事习惯.md"
+        set_fields(page, created="2026-01-01")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("[filing] no answer filed back in 30 days", out)
+        rc, out = run(self.wiki, "new", "comparison", "a-vs-b", "--summary", "A 和 B 比较")
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("[filing]", out)
+        self.assertIn("answers filed back 1 (1 in 30 days)", out)
+        self.assertNotIn("[search]", out)
+        with (self.wiki / "log.md").open("a", encoding="utf-8") as f:
+            f.write(f"\n## [{dt.date.today().isoformat()}] lint | missed: a page about X was there, search did not find it\n")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("search(es) missed a page", out)
+        self.assertIn("qmd", out)
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("\n---\n", "\nsearch_hint_pages: 1\n---\n", 1), encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("pages (> 1): the index alone is no longer enough", out)
 
     def test_pointer_follows_default_wiki_start_pages_and_dangling_link(self):
         (self.home / ".claude").mkdir()
@@ -558,10 +600,13 @@ class WikiToolTest(unittest.TestCase):
         rc, out = run(w, "init", "--lang", "zh")
         self.assertEqual(rc, 0, out)
         self.assertTrue((w / "concepts" / "我的做事习惯.md").exists())
-        self.assertIn("agent_start_pages: [concepts/我的做事习惯.md]", (w / "SCHEMA.md").read_text(encoding="utf-8"))
+        self.assertIn("agent_preferences_page: concepts/我的做事习惯.md", (w / "SCHEMA.md").read_text(encoding="utf-8"))
         self.assertIn("[[我的做事习惯]]", (w / "index.md").read_text(encoding="utf-8"))
         run(w, "register")
-        self.assertIn("read: `concepts/我的做事习惯.md`", (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"))
+        pointer = (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("a copy of `concepts/我的做事习惯.md`", pointer)     # the whole page is in every session
+        self.assertIn("每次开工先读这一页", pointer)
+        self.assertNotIn("read: `concepts/我的做事习惯.md`", pointer)     # not also listed as a page to open
         rc, out = run(w, "check")
         self.assertEqual(rc, 0, out)
 
