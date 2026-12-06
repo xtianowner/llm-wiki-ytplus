@@ -316,19 +316,19 @@ class WikiToolTest(unittest.TestCase):
         idx.write_text(text.replace(head, head + "\n" + lines, 1), encoding="utf-8")
 
     def test_limits_count_entries_not_bytes(self):
-        self.add_index_entries(40)          # 40 short entries: within every limit
+        self.add_index_entries(39)          # 39 + the preferences page init made: within every limit
         rc, out = run(self.wiki, "check")
         self.assertNotIn("[budget]", out)
         self.assertIn("index 40 entries", out)
 
     def test_section_over_50_entries(self):
-        self.add_index_entries(51)
+        self.add_index_entries(50)          # + the preferences page init made
         rc, out = run(self.wiki, "check")
         self.assertIn("index section concepts has 51 entries (> 50)", out)
         self.assertIn("index split concepts", out)
 
     def test_index_over_200_entries_names_largest_sections(self):
-        self.add_index_entries(201)
+        self.add_index_entries(200)         # + the preferences page init made
         rc, out = run(self.wiki, "check")
         self.assertIn("index.md has 201 entries (> 200); largest sections: concepts (201)", out)
         run(self.wiki, "index", "split", "concepts")
@@ -550,6 +550,20 @@ class WikiToolTest(unittest.TestCase):
         p = subprocess.run([sys.executable, str(TOOL), "where"], capture_output=True, text=True,
                            env=GIT_ENV, cwd=cwd)
         return p.returncode, p.stdout + p.stderr
+
+    def test_init_makes_preferences_page_every_session_reads(self):
+        (self.home / ".claude").mkdir(exist_ok=True)
+        (self.home / ".claude" / "CLAUDE.md").write_text("", encoding="utf-8")
+        w = Path(self.tmp.name) / "wiki-zh"
+        rc, out = run(w, "init", "--lang", "zh")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue((w / "concepts" / "我的做事习惯.md").exists())
+        self.assertIn("agent_start_pages: [concepts/我的做事习惯.md]", (w / "SCHEMA.md").read_text(encoding="utf-8"))
+        self.assertIn("[[我的做事习惯]]", (w / "index.md").read_text(encoding="utf-8"))
+        run(w, "register")
+        self.assertIn("read: `concepts/我的做事习惯.md`", (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"))
+        rc, out = run(w, "check")
+        self.assertEqual(rc, 0, out)
 
     def test_init_registers_first_wiki(self):
         reg = self.home / ".llm-wiki-ytplus" / "default_wiki"

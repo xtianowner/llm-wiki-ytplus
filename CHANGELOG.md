@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.11 — 2026-12-06
+
+Found while preparing a workshop: a new user tells the agent "when you are stuck for three minutes, stop and tell me", the agent files it on a page, and the next session never reads that page. The wiki stored the preference but nothing applied it. Karpathy keeps conventions in the always-loaded `CLAUDE.md` / `AGENTS.md`; we split that into SCHEMA.md plus a short pointer, and only the pointer is always loaded. `agent_start_pages` (0.1.8) was the way back, but it started empty.
+
+- **`init` creates a preferences page and lists it in `agent_start_pages`** (`concepts/how-i-work.md`, or `concepts/我的做事习惯.md` for a Chinese wiki), so the pointer tells every session to read it first.
+- SKILL.md: a standing preference goes on that page, one dated line each, never on a new page.
+- Existing wikis: tell the agent "make a page for how I like to work and read it at the start of every task"; it creates the page, adds it to `agent_start_pages` in SCHEMA.md and reruns `register`.
+
 ## 0.1.10 — 2026-12-06
 
 Found by re-reading Karpathy's gist against a wiki that now holds weeks of transcripts and chat exports (24 MB under `raw/`). The gist already had the answers; two of our own sentences had drifted from it.

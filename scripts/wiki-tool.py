@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.10"
+TOOL_VERSION = "0.1.11"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -714,8 +714,9 @@ def cmd_check(wiki: Path, args) -> int:
             for t in wikilinks(doc.read_text(encoding="utf-8", errors="replace")):
                 if t in inbound:
                     inbound[t] += 1
+    start = {Path(str(x)).stem for x in (load_settings(wiki).get("agent_start_pages") or [])}
     for name, count in inbound.items():
-        if count == 0:
+        if count == 0 and name not in start:   # a start page is reached from the pointer, not from a link
             add("warn", "orphan", f"{name} has no inbound links")
 
     # --- subtypes, budget, schema
@@ -996,6 +997,15 @@ INDEX_SECTIONS = {
 }
 
 
+# name, title, index line, body of the page init lists in agent_start_pages
+PREFS_PAGE = {
+    "zh": ("我的做事习惯", "我的做事习惯", "我希望 AI 怎么和我配合；每次开工先读",
+           "> 每次开工先读这一页。我说过的做事偏好、规矩，一条一行记在这里，写明哪天说的。\n\n## 偏好\n"),
+    "en": ("how-i-work", "How I like to work", "how I want agents to work with me; read at the start of every task",
+           "> Read this at the start of every task. Each standing preference or rule I state goes here, one line each, with the date.\n\n## Preferences\n"),
+}
+
+
 def cmd_init(wiki: Path, args) -> int:
     if (wiki / "SCHEMA.md").exists():
         print(f"{wiki} already has SCHEMA.md; refusing to overwrite", file=sys.stderr)
@@ -1013,7 +1023,8 @@ def cmd_init(wiki: Path, args) -> int:
         m = re.search(r"<!-- BEGIN SCHEMA -->\n(.*?)<!-- END SCHEMA -->", tpl.read_text(encoding="utf-8"), re.S)
         body = m.group(1) if m else ""
     settings = (f"---\nmanaged_by: {PRODUCT}\nrequires_skill: {TOOL_VERSION}\nlanguage: {lang}\n"
-                f"inbox_dir: {args.inbox or ''}\ncreated: {date}\nupdated: {date}\n---\n\n")
+                f"inbox_dir: {args.inbox or ''}\nagent_start_pages: [concepts/{PREFS_PAGE[lang][0]}.md]\n"
+                f"created: {date}\nupdated: {date}\n---\n\n")
     (wiki / "SCHEMA.md").write_text(settings + (body or "# Wiki rules\n\nFill in from the init interview.\n"),
                                     encoding="utf-8")
     title = "目录" if lang == "zh" else "Index"
@@ -1023,6 +1034,14 @@ def cmd_init(wiki: Path, args) -> int:
         idx += ["", f"## {label} <!-- section: {sec} -->"]
     (wiki / "index.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
     (wiki / "log.md").write_text(("# 日志\n" if lang == "zh" else "# Log\n"), encoding="utf-8")
+    # standing preferences: one page every session reads first (the pointer names it), so a preference
+    # the user states once keeps applying. Karpathy keeps conventions in the always-loaded CLAUDE.md;
+    # our always-loaded part is the pointer, so the page has to be listed there.
+    name, ptitle, summary, body = PREFS_PAGE[lang]
+    (wiki / "concepts" / f"{name}.md").write_text(
+        f"---\ntitle: {ptitle}\ntype: concept\ncreated: {date}\nupdated: {date}\ntags: []\n---\n\n# {ptitle}\n\n{body}\n",
+        encoding="utf-8")
+    _index_insert(wiki, "concepts", f"- [[{name}]] — {summary}")
     # log.md is append-only: two clones appending at once must merge by keeping both sides, not conflict
     ga = wiki / ".gitattributes"
     if not ga.exists() or "log.md" not in ga.read_text(encoding="utf-8"):

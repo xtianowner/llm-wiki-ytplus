@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.10
+version: 0.1.11
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -27,6 +27,9 @@ Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Gemini CLI `GEMINI.md`. Tell the use
 touched. Another tool, or one installed later: `register --agent-file <path>`, or just rerun
 `register`; `check` warns `[agents]` when a tool on the machine has no pointer. `agent_start_pages`
 in SCHEMA.md lists pages the pointer tells every session to read first.
+**Standing preferences** (how the user wants agents to work: "stop and tell me when stuck", tone,
+what to ask first): one line each, dated, on the page `init` created and listed there (`how-i-work` /
+`我的做事习惯`), never a new page. A wiki without one: create it, add it to `agent_start_pages`, `register`.
 Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|inbox|index|hook|where|register|update`;
 its `--help` is the truth when it differs from these docs.
 **First use in a session:** run `wiki-tool.py update --quiet`. It is silent unless a newer release is out
