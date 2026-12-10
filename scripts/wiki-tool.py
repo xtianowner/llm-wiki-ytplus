@@ -12,6 +12,7 @@ SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), e
     wiki-tool.py check [--leak-only] [--strict]
     wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
+    wiki-tool.py pending [--page P] [--json]    # open items on the start pages + newer pages that may settle them
     wiki-tool.py where                          # which wiki this resolves to, and why
     wiki-tool.py register                       # make --wiki (or ./) the default wiki on this machine
     wiki-tool.py update [--check]               # is there a newer release of this skill? install it
@@ -30,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.13"
+TOOL_VERSION = "0.1.14"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -56,7 +57,8 @@ DEFAULTS = {
     "contested_days": 30,
     "verified_stale_days": 90,
     "page_max_lines": 200,
-    "agent_start_pages": [],     # pages the pointer in CLAUDE.md / AGENTS.md tells every session to read first
+    "agent_start_pages": [],
+    "pending_markers": [],       # regexes for "waits on the user" on start pages; empty = PENDING_MARKERS     # pages the pointer in CLAUDE.md / AGENTS.md tells every session to read first
     # the page of standing preferences: its whole text is copied into the pointer, so every session has it
     # without opening a file (Karpathy keeps conventions in the always-loaded CLAUDE.md / AGENTS.md)
     "agent_preferences_page": "",
@@ -958,6 +960,11 @@ def cmd_check(wiki: Path, args) -> int:
         if n > s["index_max_entries"]:
             add("warn", "budget", f"{rel(p)} has {n} entries (> {s['index_max_entries']}); "
                                   "split this category into subfolders or add a search tool")
+    for p in pages:
+        fm, body, _ = read_page(p)
+        d = as_date(fm.get("updated")) or as_date(fm.get("created")) or today()
+        for got, right in weekday_mismatches(body, d):
+            add("warn", "date", f"{rel(p)}: '{got}' is a 周{right}")
     schema_lines = len((wiki / "SCHEMA.md").read_text(encoding="utf-8").splitlines()) if (wiki / "SCHEMA.md").exists() else 0
     if schema_lines > s["schema_max_lines"]:
         add("warn", "budget", f"SCHEMA.md has {schema_lines} lines (> {s['schema_max_lines']}); keep only this wiki's "
@@ -984,7 +991,7 @@ def cmd_check(wiki: Path, args) -> int:
             print(f"[{tag}] {msg}")
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
-    order = ["LEAK", "version", "schema", "broken", "frontmatter", "field", "index", "agents",
+    order = ["LEAK", "version", "schema", "date", "broken", "frontmatter", "field", "index", "agents",
              "owner", "update", "secret", "budget", "search", "filing", "subtype", "tag", "contested", "stale",
              "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
@@ -996,6 +1003,240 @@ def cmd_check(wiki: Path, args) -> int:
           f"({root_entries} in index.md, limit {s['index_max_entries']}); SCHEMA {schema_lines}/{s['schema_max_lines']} lines; "
           f"answers filed back {len(filed)} ({len(recent)} in 30 days)")
     return 1 if errors or (args.strict and warns) else 0
+
+
+# ---------------------------------------------------------------------------
+# pending: open items on the start pages (now.md …) that newer pages may already have settled.
+# Karpathy's lint looks for "stale claims that newer sources have superseded". A to-do waiting on the
+# user is the claim that goes stale most often: the decision gets written on a topic page and the
+# to-do is never closed, so the next session asks the user again. This command only gathers the
+# evidence (retrieval over the other pages plus git dates); the agent reads it and decides.
+
+PENDING_MARKERS = [
+    r"等[^，。；|]{0,6}?(看|定|挑|拍板|确认|决定|点头|答复)",
+    r"待定|待确认|待拍板|对不上|要统一|看过再|看过后",
+    r"(?i)\bTBD\b|\bpending\b|waiting (on|for)|to be decided|undecided|needs? (a )?decision",
+]
+_WEEKDAYS = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
+_WEEKDAY_RE = re.compile(r"(?<![\d-])(?:(20\d\d)-)?(\d{1,2})-(\d{1,2})(?![\d-])\s*[（(]?\s*(?:周|星期)([一二三四五六日天])")
+
+
+def weekday_mismatches(text: str, anchor: dt.date):
+    """'12-11 周四' when 12-11 is a Friday: [(match text, right weekday)]. A date without a year takes the
+    year of the nearest heading above it that names one (## 2025-12), else the year that puts it closest
+    to the page's own date (a plan written in December means next January)."""
+    out, heading_year = [], None
+    for line in strip_code(text).splitlines():
+        if line.lstrip().startswith("#"):
+            m = re.search(r"\b(20\d\d)\b", line)
+            heading_year = int(m.group(1)) if m else heading_year
+        for m in _WEEKDAY_RE.finditer(line):
+            mo, da = int(m.group(2)), int(m.group(3))
+            years = [int(m.group(1))] if m.group(1) else [heading_year] if heading_year else \
+                [anchor.year - 1, anchor.year, anchor.year + 1]
+            cands = []
+            for y in years:
+                try:
+                    cands.append(dt.date(y, mo, da))
+                except ValueError:
+                    pass
+            if not cands:
+                continue
+            d = min(cands, key=lambda c: abs((c - anchor).days))
+            if d.weekday() != _WEEKDAYS[m.group(4)]:
+                out.append((m.group(0), "一二三四五六日"[d.weekday()]))
+    return out
+
+
+def _tokens(text: str) -> list:
+    text = re.sub(r"[`/~]|\[\[|\]\]|https?://\S+", " ", text.lower())
+    toks = re.findall(r"[a-z][a-z0-9_.-]{1,}|\d{3,}", text)
+    for run in re.findall(r"[一-鿿]+", text):
+        toks += [run[i:i + 2] for i in range(len(run) - 1)] or [run]
+    return toks
+
+
+def _clauses(line: str) -> list:
+    if line.lstrip().startswith("|"):
+        line = " ".join(c.strip() for c in line.strip().strip("|").split("|"))
+    line = re.sub(r"^\s*[-*]\s+|^\s*\d+\.\s+", "", line)
+    return [c.strip() for c in re.split(r"(?<=[。；;!?！？])\s*", line) if c.strip()]
+
+
+def _git(*a):
+    return subprocess.run(["git", "-c", "core.quotePath=false", *a], capture_output=True, text=True)
+
+
+_BLAME = {}
+
+
+def _blame_time(wiki: Path, rel_path: str, lineno: int):
+    """(epoch, tz minutes) of the commit that last wrote this line; one `git blame` per file."""
+    key = (str(wiki), rel_path)
+    if key not in _BLAME:
+        r = _git("-C", str(wiki), "blame", "--line-porcelain", "--", rel_path)
+        times, cur, t, z = {}, None, None, 0
+        for line in r.stdout.splitlines() if r.returncode == 0 else []:
+            m = re.match(r"^[0-9a-f]{40} \d+ (\d+)", line)
+            if m:
+                cur = int(m.group(1))
+            elif line.startswith("author-time "):
+                t = int(line.split()[1])
+            elif line.startswith("author-tz "):
+                v = line.split()[1]
+                z = (1 if v[0] == "+" else -1) * (int(v[1:3]) * 60 + int(v[3:5]))
+            elif line.startswith("\t") and cur is not None:
+                times[cur] = (t, z)
+        _BLAME[key] = times
+    return _BLAME[key].get(lineno)
+
+
+def _fmt_time(t):
+    """(epoch, minutes east of UTC) in the author's own time zone, which is how they think of it."""
+    if not t:
+        return "?"
+    tz = dt.timezone(dt.timedelta(minutes=t[1]))
+    return dt.datetime.fromtimestamp(t[0], tz).strftime("%Y-%m-%d %H:%M")
+
+
+def pending_items(wiki: Path, page: str, markers) -> list:
+    """[(lineno, text, clauses, waits)] for each table row or list item on the page. Every item is
+    audited, not only those worded as waiting: a held-out check on a real wiki found most stale items
+    phrased in ways no marker list covers ("没谈拢的", "日期未定", "等我在 WPS 里看"). `waits` marks
+    the ones that do say so, to show them first."""
+    path = wiki / page
+    if not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    pats = [re.compile(m) for m in markers]
+    start = 0
+    if lines and lines[0].strip() == "---":
+        start = next((i + 1 for i in range(1, len(lines)) if lines[i].strip() == "---"), 0)
+    sep = re.compile(r"^\|[\s|:-]+\|$")
+    out = []
+    for i in range(start, len(lines)):
+        raw = lines[i].strip()
+        if raw.startswith("|") and i + 1 < len(lines) and sep.match(lines[i + 1].strip()):
+            continue              # a table's header row
+        if not raw or raw.startswith(("#", ">")) or re.match(r"^\|[\s|:-]+\|$", raw):
+            continue
+        if not raw.startswith(("|", "-", "*")) and not re.match(r"^\d+\.\s", raw):
+            continue
+        cl = []
+        # clauses, and the parts of an enumeration (A、B、C): each part can be settled somewhere else.
+        # A part too short to search on joins the one before it.
+        for c in _clauses(raw):
+            for k, part in enumerate(re.split(r"(?<=[^\d])、", c)):
+                if cl and (len(set(_tokens(part))) < 4):
+                    cl[-1] += ("、" if k else " ") + part
+                else:
+                    cl.append(part)
+        if cl:
+            out.append((i + 1, " ".join(cl), cl, any(p.search(raw) for p in pats)))
+    return out
+
+
+def cmd_pending(wiki: Path, args) -> int:
+    import math
+    s = load_settings(wiki)
+    pages = args.page or list(s.get("agent_start_pages") or [])
+    if not pages:
+        print("no start pages: pass --page or set agent_start_pages in SCHEMA.md", file=sys.stderr)
+        return 2
+    markers = s.get("pending_markers") or PENDING_MARKERS
+    if isinstance(markers, str):
+        markers = [markers]
+    in_git = _git("-C", str(wiki), "rev-parse", "--is-inside-work-tree").returncode == 0
+    skip = set(pages) | {"log.md", "index.md"}
+    corpus = []  # (rel, lineno, text, tf, length)
+    for d in PAGE_DIRS:
+        for p in all_md(wiki, d):
+            rel = str(p.relative_to(wiki))
+            if rel in skip or is_template(p) or is_index(p):
+                continue
+            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                # headings name a topic but settle nothing; a short one would win every search on its words
+                if len(line.strip()) >= 8 and not line.startswith(("---", "#")):
+                    toks = _tokens(line)
+                    tf = {}
+                    for t in toks:
+                        tf[t] = tf.get(t, 0) + 1
+                    corpus.append((rel, n, line.strip(), tf, len(toks)))
+    df, post = {}, {}
+    for i, c in enumerate(corpus):
+        for t in c[3]:
+            df[t] = df.get(t, 0) + 1
+            post.setdefault(t, []).append(i)
+    N = len(corpus) or 1
+    avg = sum(c[4] for c in corpus) / N
+    idf = {t: max(0.0, math.log((N - v + 0.5) / (v + 0.5))) for t, v in df.items()}
+    noise = set(_tokens(" ".join(re.sub(r"\(\?i\)|\\b|[()|\\?^$\[\]{}.*+]", " ", m) for m in markers)))
+
+    def search(text, k):
+        acc = {}
+        for t in set(_tokens(text)):
+            if t in noise or not idf.get(t):
+                continue
+            for i in post[t]:
+                f, ln = corpus[i][3][t], corpus[i][4]
+                acc[i] = acc.get(i, 0.0) + idf[t] * f * 2.2 / (f + 1.2 * (0.5 + 0.5 * ln / avg))
+        best = sorted(acc.items(), key=lambda x: -x[1])[:k]
+        return [(sc, corpus[i][0], corpus[i][1], corpus[i][2]) for i, sc in best]
+
+    report = []
+    for page in pages:
+        for lineno, text, clauses, waits in pending_items(wiki, page, markers):
+            if args.waiting and not waits or args.lines and lineno not in args.lines:
+                continue
+            # each clause gets its own search; take their best lines in turn, so one long row with
+            # several matters is not searched only for the wordiest of them
+            per = [search(c, 3) for c in clauses]
+            limit = max(args.top, 2 * len(clauses))   # the best two lines for every clause
+            top, seen, per_file = [], set(), {}
+            for rank in range(3):
+                for hits in per:
+                    if rank < len(hits) and len(top) < limit:
+                        sc, rel, n, line = hits[rank]
+                        if (rel, n) not in seen and per_file.get(rel, 0) < 2:
+                            seen.add((rel, n))
+                            per_file[rel] = per_file.get(rel, 0) + 1
+                            top.append(hits[rank])
+            since = _blame_time(wiki, page, lineno) if in_git else None
+            ev = []
+            for sc, rel, n, line in top:
+                t = _blame_time(wiki, rel, n) if in_git else None
+                ev.append({"file": rel, "line": n, "score": round(sc, 1), "time": _fmt_time(t),
+                           "newer": bool(t and since and t[0] > since[0]), "text": line[:args.width]})
+            commits = []
+            links = wikilinks(text)
+            if in_git and since and links:
+                files = [str(p.relative_to(wiki)) for d in PAGE_DIRS for p in all_md(wiki, d) if p.stem in links]
+                if files:
+                    r = _git("-C", str(wiki), "log", f"--since=@{since[0] + 1}", "--format=%h %ad %s",
+                             "--date=format:%Y-%m-%d %H:%M", "--", *files)
+                    commits = [c[:args.width] for c in r.stdout.splitlines()[:3]]
+            report.append({"page": page, "line": lineno, "written": _fmt_time(since), "waits": waits,
+                           "item": text[:args.width * 2], "evidence": ev, "linked_commits_since": commits})
+    # items that say they wait on the user and have newer evidence first: the likeliest stale questions
+    report.sort(key=lambda r: (not r["waits"], not any(e["newer"] for e in r["evidence"]), r["page"], r["line"]))
+    if args.json:
+        import json
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+        return 0
+    for r in report:
+        tag = "WAITS " if r["waits"] else ""
+        print(f"## {tag}{r['page']}:{r['line']}  (written {r['written']})\n   {r['item']}")
+        for e in r["evidence"]:
+            mark = "NEWER " if e["newer"] else ""
+            print(f"   - {mark}{e['file']}:{e['line']} [{e['time']}] {e['text']}")
+        for c in r["linked_commits_since"]:
+            print(f"   * since: {c}")
+        print()
+    waiting = sum(r["waits"] for r in report)
+    print(f"{len(report)} item(s) on {', '.join(pages)}, {waiting} worded as waiting (WAITS, listed first). "
+          "For each, read the evidence: if a page already settles it (the newest dated source wins), close or "
+          "rewrite the item instead of asking the user. Wording is not a reliable filter: any item can be stale.")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1454,6 +1695,17 @@ def main() -> int:
     p.add_argument("--bare", help="install pre-receive into this bare repository instead")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_hook)
+
+    p = sub.add_parser("pending", help="open items on the start pages (now.md) and the newer pages "
+                                       "that may already settle them; run before listing what waits on the user")
+    p.add_argument("--page", action="append", help="page to audit (default: agent_start_pages); repeatable")
+    p.add_argument("--top", type=int, default=5, help="evidence lines per item")
+    p.add_argument("--width", type=int, default=120, help="characters shown per line")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--waiting", action="store_true", help="only items worded as waiting on the user")
+    p.add_argument("--lines", type=lambda v: {int(x) for x in v.split(",") if x.strip()},
+                   help="only these line numbers, e.g. the items you are about to list for the user: 19,22,31")
+    p.set_defaults(func=cmd_pending)
 
     p = sub.add_parser("where", help="show which wiki is used and why")
     p.set_defaults(func=cmd_where)

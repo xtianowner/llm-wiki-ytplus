@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.13
+version: 0.1.14
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -55,6 +55,7 @@ No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 | Answer a question | `index.md` (→ a section's `_index.md` if it points to one) → the pages | SCHEMA, log |
 | Record / update / ingest | + `SCHEMA.md`, the category `_template.md`, `references/operations.md` | log in full |
 | Bring in sources of any kind | `references/workflows.md` | — |
+| List what is open or waits on the user | `wiki-tool.py pending`, then the evidence it lists | the start page alone |
 | Lint | `wiki-tool.py check`, then `operations.md` § Lint | — |
 | History | `grep "^## \[" log.md \| tail`; one page: `git log -p <page>` | the whole log |
 
@@ -77,7 +78,8 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 - Index line: `- [[name]] — one short sentence`; don't repeat page fields (status, owner).
 - Tags only from SCHEMA's tag table (add there first); themes across categories, never a category name.
 - **Knowledge pages: current conclusion only.** Supplement → merge; supersede → rewrite (old in git);
-  dispute (two sources, no decision yet) → one line `contested: A says … (source); B says … (source)`,
+  two pages disagree and one is newer and dated → the newer wins, fix the older (not a question for the
+  user); dispute (two sources, no decision yet) → one line `contested: A says … (source); B says … (source)`,
   `contested: true`, ask the user; once decided, delete the losing claim.
 - **Categories come only from the user.** Never infer or propose one. The user asking to track a
   new kind of thing *is* the yes: add it, then report its fields. Unclear whether they want a
@@ -89,7 +91,8 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 ## Every write
 
 1. Git wiki with a remote: `git pull` first. Re-read the page right before editing; afterwards
-   check others' newer values survived.
+   check others' newer values survived. Recording a decision or a settled fact → close or rewrite the
+   open item it answers on the start pages (`pending` finds them) in the same change.
 2. Bump `updated`; new page → index line (`new` does it; `check` says when to `index split`); if the index line repeats a value you
    changed (a date, a status), fix it in the same edit; one `log.md` entry per change, action one of
    `create update ingest query lint review archive`. `new` writes its entry: pass `--log "<what, from where>"`

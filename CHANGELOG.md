@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.14 — 2026-12-10
+
+Found when an agent read the start page (now.md) and asked the user to decide three things already
+decided on other pages two days earlier, and wrote 12-11 (a Friday) as 周四. In each case the decision
+had been filed on a topic page, a source summary or a price comparison, and the to-do on the start
+page was never closed; the reading agent trusted the start page as it stood.
+
+- **`pending`.** Takes every item on the start pages and lists the lines elsewhere in the wiki that
+  may already settle it: each clause, and each part of an enumeration, is searched on its own (BM25 over
+  the pages' lines, headings left out, at most two lines a file), dated from `git blame`; `NEWER` marks
+  lines written after the item, `WAITS` the items worded as waiting on the user, listed first.
+  `--lines` audits only the items about to be listed for the user. The agent reads the evidence and
+  decides; the tool only gathers it. Measured on 33 hand-labelled items from four earlier versions of
+  one wiki's now.md, labelled by an agent that never saw the tool: a first version that kept only items
+  worded as waiting found 5 of 30 held-out items and the evidence for 1 of 11 stale ones; auditing
+  every item finds 29 of 30 and the deciding line for 8 of 11 (7 of 11 before the retrieval was tuned on
+  those same items, so the 8 is optimistic).
+- **Close the loop.** Recording a decision closes the open item it answers on the start pages in the
+  same change (SKILL.md "Every write", operations.md). Two pages that disagree, one newer and dated:
+  the newer wins and the older is fixed, without asking the user.
+- **Weekday check.** `check` warns about '12-11 周四' when the date is a Friday. A date without a year
+  takes the year of the heading above it (## 2025-12), else the year nearest the page's date.
+
 ## 0.1.13 — 2026-12-06
 
 Found by measuring what the agents on one machine actually load at the start of a session, and by

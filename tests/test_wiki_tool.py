@@ -254,6 +254,44 @@ class WikiToolTest(unittest.TestCase):
         self.assertNotIn("raw/private", out)
 
     # --- check: structure -----------------------------------------------------------------
+    def test_weekday_mismatch_is_flagged(self):
+        run(self.wiki, "new", "concept", "plan")
+        page = self.wiki / "concepts" / "plan.md"
+        set_fields(page, updated="2026-12-10")
+        page.write_text(page.read_text(encoding="utf-8") + "\n| 12-11 周四 | x |\n| 12-13 周日 | y |\n"
+                        "12-26 起每周六\n`12-11 周一`\n| 01-02 周六 | next January |\n"
+                        "## 2025-12\n| 12-31 周三 | last year |\n", encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("'12-11 周四' is a 周五", out)
+        self.assertNotIn("12-13", out)
+        self.assertNotIn("12-26", out)
+        self.assertNotIn("周一", out)
+        self.assertNotIn("01-02", out)
+        self.assertNotIn("12-31", out)
+
+    def test_pending_points_at_the_page_that_settled_it(self):
+        for name in ("now", "alice", "bob"):
+            run(self.wiki, "new", "concept", name)
+        now = self.wiki / "concepts" / "now.md"
+        now.write_text(now.read_text(encoding="utf-8") + "\n| 12-08 | 封面候选三张，等我挑 |\n"
+                       "| 12-08 | 买菜清单已发 |\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "now", "--date=2026-12-08T10:00:00+08:00")
+        (self.wiki / "concepts" / "alice.md").write_text(
+            "---\ntitle: alice\ntype: concept\ncreated: 2026-01-01\nupdated: 2026-01-01\n---\n"
+            "- 封面定了：用石墨那张候选（我 12-09 定）\n- 和这件事无关的一行字\n", encoding="utf-8")
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-qm", "alice", "--date=2026-12-09T10:00:00+08:00")
+        rc, out = run(self.wiki, "pending", "--page", "concepts/now.md")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("## WAITS concepts/now.md", out)
+        self.assertLess(out.index("等我挑"), out.index("买菜"))   # worded as waiting: listed first
+        self.assertIn("NEWER concepts/alice.md", out)
+        self.assertIn("2 item(s)", out)
+        self.assertIn("1 worded as waiting", out)
+        rc, out = run(self.wiki, "pending", "--page", "concepts/now.md", "--json")
+        self.assertIn('"newer": true', out)
+
     def test_links_index_orphans(self):
         run(self.wiki, "new", "concept", "a")
         run(self.wiki, "new", "concept", "b")

@@ -154,7 +154,17 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
   index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages,
   the pointer read twice or past its budget in a tool's always-loaded files, answers not filed
-  back for 30 days, and when to add search.
+  back for 30 days, when to add search, and a weekday that does not match its date ('12-11 周四').
+- Start pages: `wiki-tool.py pending` takes every item there (table row or list item; each clause and
+  each part of an enumeration searched on its own) and lists the lines elsewhere that may already settle
+  it, dated from git; `NEWER` marks lines written after the item, `WAITS` items worded as waiting on the
+  user (等…看/定/挑, 待定, 对不上, TBD, pending; `pending_markers` in SCHEMA sets your own) and they come
+  first. Wording is not a filter: on a real wiki most stale items said "没谈拢的" or "日期未定". Read the
+  evidence: settled → close or rewrite the item; still open → leave it. Before telling the user what is
+  still open, run it on the items you are about to list (`--lines 19,22,31`); when the start page is
+  updated from new sources or on the weekly lint, run it whole (long: read the WAITS and NEWER first). An item that stays on the start page after
+  its decision was filed elsewhere is the stale claim Karpathy's lint looks for: the next session asks
+  the user a question already answered.
 - Semantic (you): contradictions between pages, claims superseded by newer sources, important
   concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
   suggest new questions and sources.
@@ -163,6 +173,9 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - **Re-read the page right before editing** — another session or agent may have changed it. After
   the edit, confirm their newer values (versions, dates, hashes) are still there.
+- **Close the loop on the start pages.** A decision or a settled fact goes on its topic page; the open
+  item it answers on a start page (now.md) is closed or rewritten in the same change. Writing the
+  decision in one place and leaving the to-do in the other is how a settled question gets asked again.
 - Bump `updated`; new page → index line; log line; `check` passes; commit and push if the wiki is a
   git repo.
 
