@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.15 — 2026-12-11
+
+Found while writing the prompt that workshop students paste after dropping their work files into one
+desktop folder: the prompt had to spell out how to read a pile (count, screenshots, versions, who the
+user is, what to report), which means the skill did not know how.
+
+- **A pile of files** (`references/workflows.md`). The user drops whatever they work with into one
+  folder, unsorted, and says "take this in": the agent counts it, reads every file in batches
+  (text on screenshots and scans included) without stopping for confirmation, picks the latest of
+  several versions and says which, says who the user is from the material, files each matter with
+  where it stands, money and unkept promises, and reports open matters, problems found, what is
+  missing, at most five questions, untracked kinds with counts, and three things it can do now.
+  Later runs take only new and changed files.
+- **The report is the last reply, six headings in order** (what you do / open matters / problems found /
+  what is missing / questions / three things to do now). Measured on one made-up design studio folder
+  (33 files: two versions of a quote, chat screenshots, a scanned contract, a handwritten note, a
+  drawing file that cannot be opened beside its PDF; 10 planted facts) with Codex and one sentence,
+  "把我桌面「我的AI资料」文件夹收进知识库。": the first wording filed all 10 facts in the wiki but its last
+  reply dropped four of the six parts; with the template, 8 of 10 facts are in the report in full and
+  2 in part, all six parts present, the 33 originals unchanged, 10 minutes.
+- Kinds of things that recur without a category are counted and asked about, never made into a
+  category on the agent's own.
+
 ## 0.1.14 — 2026-12-10
 
 Found when an agent read the start page (now.md) and asked the user to decide three things already

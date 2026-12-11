@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.14
+version: 0.1.15
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -55,6 +55,7 @@ No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 | Answer a question | `index.md` (→ a section's `_index.md` if it points to one) → the pages | SCHEMA, log |
 | Record / update / ingest | + `SCHEMA.md`, the category `_template.md`, `references/operations.md` | log in full |
 | Bring in sources of any kind | `references/workflows.md` | — |
+| Take in a folder of files ("收进知识库") | `references/workflows.md` § A pile of files; the last reply is its step-7 report, six headings | — |
 | List what is open or waits on the user | `wiki-tool.py pending`, then the evidence it lists | the start page alone |
 | Lint | `wiki-tool.py check`, then `operations.md` § Lint | — |
 | History | `grep "^## \[" log.md \| tail`; one page: `git log -p <page>` | the whole log |

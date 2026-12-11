@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.14"
+TOOL_VERSION = "0.1.15"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
