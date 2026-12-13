@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17 — 2026-12-13
+
+- 0.1.16 shipped with the tool still reporting 0.1.15, so a fresh install was told at once that it
+  was out of date. Both version numbers now say 0.1.17, and a test fails when they differ, which
+  stops the release before it is published.
+
 ## 0.1.16 — 2026-12-13
 
 Found on a wiki in daily use: its start page (now.md) passed every check at 197 lines, yet held

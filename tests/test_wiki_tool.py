@@ -63,6 +63,15 @@ def set_fields(path: Path, **fields):
     path.write_text(text, encoding="utf-8")
 
 
+class VersionTest(unittest.TestCase):
+    def test_tool_and_skill_versions_match(self):
+        # `update` compares releases with TOOL_VERSION; a release that bumps only SKILL.md tells every
+        # fresh install it is out of date (0.1.16 did).
+        skill = re.search(r"^version:\s*(\S+)", (TOOL.parent.parent / "SKILL.md").read_text(encoding="utf-8"), re.M).group(1)
+        tool = re.search(r'^TOOL_VERSION = "([^"]+)"', TOOL.read_text(encoding="utf-8"), re.M).group(1)
+        self.assertEqual(tool, skill)
+
+
 class WikiToolTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
