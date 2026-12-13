@@ -153,7 +153,8 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
   index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages,
-  the pointer read twice or past its budget in a tool's always-loaded files, answers not filed
+  the pointer read twice or past its budget in a tool's always-loaded files, the pointer plus start pages past
+  `start_max_chars` (with the longest items named), answers not filed
   back for 30 days, when to add search, and a weekday that does not match its date ('12-11 周四').
 - Start pages: `wiki-tool.py pending` takes every item there (table row or list item; each clause and
   each part of an enumeration searched on its own) and lists the lines elsewhere that may already settle
@@ -177,7 +178,7 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
   item it answers on a start page (now.md) is closed or rewritten in the same change. Writing the
   decision in one place and leaving the to-do in the other is how a settled question gets asked again.
 - Bump `updated`; new page → index line; log line; `check` passes; commit and push if the wiki is a
-  git repo.
+  git repo, adding only the files you changed by name, never `git add -A`.
 
 ## Reporting
 

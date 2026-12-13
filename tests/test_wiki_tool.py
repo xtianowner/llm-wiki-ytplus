@@ -575,6 +575,20 @@ class WikiToolTest(unittest.TestCase):
         self.assertIn("pointer updated", out)
         self.assertIn("规矩 89", (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"))
 
+    def test_start_pages_character_budget(self):
+        now = self.wiki / "concepts" / "now.md"
+        now.write_text("---\ntitle: now\ntype: concept\ncreated: 2026-01-01\nupdated: 2026-01-01\n---\n# now\n\n"
+                       "- short item\n| 12-19 | " + "改了一版" * 10500 + " |\n", encoding="utf-8")
+        schema = self.wiki / "SCHEMA.md"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("\n---\n", "\nagent_start_pages: [concepts/now.md]\n---\n", 1),
+                          encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("characters before it starts work (> 40,000)", out)   # 4 lines, but one item of 42,000 characters
+        self.assertIn("concepts/now.md body line 4 (42,", out)
+        now.write_text(now.read_text(encoding="utf-8").replace("改了一版" * 10500, "现状一句，见 [[x]]"), encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("before it starts work", out)
+
     def test_filing_back_and_search_hint(self):
         page = self.wiki / "concepts" / "我的做事习惯.md"
         set_fields(page, created="2026-01-01")

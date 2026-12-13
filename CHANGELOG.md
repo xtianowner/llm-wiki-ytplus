@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.16 — 2026-12-13
+
+Found on a wiki in daily use: its start page (now.md) passed every check at 197 lines, yet held
+36,786 characters, because single items had grown into the full history of a task (one table cell
+listed ten versions of a slide deck). With the pointer, every session read 44,609 characters before
+doing anything.
+
+- **`check` counts characters, not only lines, for what every session reads first**: the pointer plus
+  the pages in `agent_start_pages`, against `start_max_chars` (default 40,000, the size at which Claude
+  Code warns about one instruction file). Past it, `[budget]` gives the size of each part and names
+  the three longest items, so the fix is clear: a start page holds what stands now, one short item
+  each, with a link to the page that has the story.
+- **Commit only the files you changed, by name.** `git add -A` in a wiki that several sessions write
+  to takes another session's unfinished pages and publishes them under your message; it happened
+  twice on the same wiki in two days. SKILL.md (Every write), `operations.md` and `git-and-remote.md`
+  now say so, with `git show --stat HEAD` to check afterwards.
+
 ## 0.1.15 — 2026-12-11
 
 Found while writing the prompt that workshop students paste after dropping their work files into one

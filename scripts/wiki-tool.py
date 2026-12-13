@@ -65,6 +65,10 @@ DEFAULTS = {
     "preferences_max_lines": 80,   # that page, copied into every session
     "pointer_max_lines": 100,      # the whole pointer block, preferences included
     "loaded_max_lines": 200,       # everything one tool loads at the start of a session (Anthropic: ~200)
+    # what every session reads before it starts work: the pointer plus the start pages, in characters.
+    # Lines alone miss it: a start page under 200 lines can hold one item of several thousand characters.
+    # Claude Code warns when one instruction file passes 40,000 characters.
+    "start_max_chars": 40000,
     "search_hint_pages": 500,      # Karpathy: the index alone works up to ~hundreds of pages; then add search
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
@@ -791,6 +795,22 @@ def cmd_check(wiki: Path, args) -> int:
         n = len(pointer_block(wiki).splitlines())
         if n > s["pointer_max_lines"]:
             add("warn", "budget", f"the pointer is {n} lines (> {s['pointer_max_lines']}); shorten the preferences page")
+        start_read = [("the pointer", len(pointer_block(wiki)), [])]
+        for sp in s.get("agent_start_pages") or []:
+            sp = str(sp).strip()
+            if not sp or sp == prefs or not (wiki / sp).is_file():
+                continue
+            body = read_page(wiki / sp)[1]
+            items = [(i, len(l)) for i, l in enumerate(body.splitlines(), 1) if l.lstrip().startswith(("- ", "* ", "|"))]
+            start_read.append((sp, len(body), sorted(items, key=lambda x: -x[1])[:3]))
+        total = sum(c for _, c, _ in start_read)
+        if total > s["start_max_chars"]:
+            parts = ", ".join(f"{name} {c:,}" for name, c, _ in start_read)
+            longest = "; ".join(f"{name} body line {i} ({c:,})" for name, _, top in start_read for i, c in top)
+            add("warn", "budget", f"every session reads {total:,} characters before it starts work "
+                                  f"(> {s['start_max_chars']:,}): {parts}. A start page holds what stands now, "
+                                  "one short item each, with a link to the page that has the story"
+                                  + (f"; longest items: {longest}" if longest else ""))
 
     rel = lambda p: str(p.relative_to(wiki))
     exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)

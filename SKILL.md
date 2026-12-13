@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.15
+version: 0.1.16
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -35,7 +35,8 @@ must read the pointer once: `register` writes one copy per tool (Claude Code als
 `~/.claude/CLAUDE.md` as a project file in sessions under home, so a second copy beside
 `$CLAUDE_CONFIG_DIR` is removed), and `check` reports `[agents]` for a pointer read twice or the same
 paragraph in two loaded files, `[budget]` past 200 lines loaded, 100 in the pointer, 80 on the
-preferences page. `check` knows Claude Code, Codex and Gemini CLI; in any other tool, when you set up,
+preferences page, 40,000 characters in the pointer plus the start pages (a start page holds what
+stands now, one short item each, linking to the page with the story). `check` knows Claude Code, Codex and Gemini CLI; in any other tool, when you set up,
 register or update, look at what your tool loaded at the start of this session yourself: the pointer
 twice, the same text from two files, or far more than 200 lines → fix it and tell the user.
 **Standing preferences** ("stop and tell me when stuck", tone, what to ask first): one dated line each
@@ -98,7 +99,9 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
    changed (a date, a status), fix it in the same edit; one `log.md` entry per change, action one of
    `create update ingest query lint review archive`. `new` writes its entry: pass `--log "<what, from where>"`
    rather than adding a second one.
-3. `check` passes; commit (old → new values and sources in the message) and push if git.
+3. `check` passes; commit (old → new values and sources in the message) and push if git. Commit only
+   the files you changed, by name (`git add <page> log.md`), never `git add -A` or `.`: another
+   session's unfinished pages would go out under your message. Check `git show --stat HEAD` after.
 4. Reply with where it went, user-facing name + path:
    "Records › VPS › hk01, field renew_at (`entities/vps/hk01.md`)".
 

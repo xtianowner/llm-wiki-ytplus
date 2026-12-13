@@ -14,7 +14,7 @@ Two different situations, two different protections:
 
 | Situation | Risk | Protection |
 |---|---|---|
-| Several sessions on one machine, one clone | a later write overwrites an earlier one; simultaneous commits hit git's lock | re-read the page right before editing; commit right after; retry a failed commit |
+| Several sessions on one machine, one clone | a later write overwrites an earlier one; simultaneous commits hit git's lock | re-read the page right before editing; commit right after, adding only the files you changed by name (never `git add -A`: it takes another session's unfinished pages with yours); retry a failed commit |
 | Sessions on different machines, separate clones | edits must be merged; the same line edited twice conflicts | pull before writing, push right after; on conflict keep both sides' newer values per the update rules, ask if unclear; never force-push |
 
 ## Another computer
