@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.20"
+TOOL_VERSION = "0.1.21"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -1950,14 +1950,17 @@ def cmd_export(wiki: Path, args) -> int:
     if changed:
         with (out / "log.md").open("a", encoding="utf-8") as fh:
             fh.write(f"\n## [{today().isoformat()}] export | {n_pages} pages, {len(touched)} file(s) changed\n")
-    seen = [_sha(e) for e in _log_entries((out / "log.md").read_text(encoding="utf-8"))]
+    seen = sorted({_sha(e) for e in _log_entries((out / "log.md").read_text(encoding="utf-8"))})
     commit = _git_out(wiki, "rev-parse", "HEAD")
     new_state = {"name": name, "product": PRODUCT, "version": TOOL_VERSION, "source_commit": commit,
                  "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                  "writable": sorted(writable), "files": {rel: _sha(t) for rel, t in sorted(files.items())},
                  "log_seen": seen}
-    same = {k: v for k, v in state.items() if k not in ("source_commit", "exported_at", "version")} == \
-        {k: v for k, v in new_state.items() if k not in ("source_commit", "exported_at", "version")}
+    def norm(d):
+        d = {k: v for k, v in d.items() if k not in ("source_commit", "exported_at", "version")}
+        d["log_seen"] = sorted(set(d.get("log_seen", [])))
+        return d
+    same = norm(state) == norm(new_state)
     if changed or not same:
         (out / EXPORT_STATE).write_text(json.dumps(new_state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"export {name}: {n_pages} pages ({len(writable)} editable there) → {out}; "
@@ -2069,9 +2072,10 @@ def _import_apply(wiki, src, state, name, applied, created, entries, notes, seed
             fh.write("\n" + "\n\n".join(add) + "\n")
         touched.append("log.md")
     # what was carried is marked in the export, so it is not carried twice
-    st = dict(state)
-    st["log_seen"] = sorted(set(state.get("log_seen", [])) | {_sha(e) for e in entries})
-    (src / EXPORT_STATE).write_text(json.dumps(st, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if entries:
+        st = dict(state)
+        st["log_seen"] = sorted(set(state.get("log_seen", [])) | {_sha(e) for e in entries})
+        (src / EXPORT_STATE).write_text(json.dumps(st, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if notes:
         (src / EXPORT_INBOX).write_text(seed, encoding="utf-8")
     if not touched:

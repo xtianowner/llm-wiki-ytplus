@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21 — 2026-12-15
+
+- An unattended export with nothing new no longer commits a fresh `.export.json` every run (the list of carried log entries was written in two different orders), and `import --apply` leaves `.export.json` alone when it carried no log entry.
+
 ## 0.1.20 — 2026-12-15
 
 - `import --apply` for unattended sync: index lines for new pages, log entries and inbox lines written there go into the wiki's `log.md`, one commit by name (exit 3, nothing committed, when `index.md` or `log.md` hold someone else's changes). `export` refuses while log entries there are not imported.

@@ -211,6 +211,12 @@ class ExportTest(unittest.TestCase):
         rc, out = self.export()
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.git(self.out, "status", "--porcelain").stdout.strip(), "")
+        n = len(self.git(self.out, "log", "--format=%s").stdout.splitlines())
+        for _ in range(2):                           # the timer's steady state: nothing new, nothing committed
+            self.assertEqual(run(self.wiki, "import", "work", "--from", str(self.out), "--apply")[0], 0)
+            self.assertEqual(self.export()[0], 0)
+        self.assertEqual(n, len(self.git(self.out, "log", "--format=%s").stdout.splitlines()))
+        self.assertEqual(self.git(self.out, "status", "--porcelain").stdout.strip(), "")
         with (self.out / "log.md").open("a", encoding="utf-8") as fh:
             fh.write("\n## [2026-12-16] query | 只写了日志\n")
         self.assertEqual(self.export()[0], 1)        # a log entry alone also holds an export back
