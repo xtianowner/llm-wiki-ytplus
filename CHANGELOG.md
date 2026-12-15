@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.19 — 2026-12-15
+
+A user wanted to work on a company computer with what the wiki knows about that company and their
+own working preferences, without the rest of the wiki going there, and with nothing left behind
+when they leave.
+
+- **`visibility` on a page** (`[NAME]` editable in export NAME, `[share]` read-only in every export;
+  none: stays home) and **an export declared in SCHEMA.md** (heading marked `<!-- export: NAME -->`,
+  one "- `term`" per term that must never leave; "- `term` → words" replaces it on read-only pages).
+- **`wiki-tool.py export NAME --to DIR`** writes the marked pages plus a preferences page, an index,
+  rules and an inbox; refuses with file:line when a term or a secret would go out. Editable pages go
+  out byte for byte (links home stay as names), read-only ones lose links home. **`wiki-tool.py import NAME --from DIR`** brings edits back, leaves two-sided changes
+  to merge by hand, prints the inbox. `check` reports `[export]` problems.
+- **`scripts/station.py`**: setup keeps the clone, agent config and history, shell history, tmux and
+  a repository key under one folder, opened with `bin/sj`; uninstall removes it and searches every
+  file changed since setup for a canary and lines of the export.
+- `$LLM_WIKI_YTPLUS_HOME` moves the tool's own folder (default `~/.llm-wiki-ytplus`), so a station
+  writes nothing outside its root.
+- station: the repository is reached over HTTPS with a token read from stdin (`--token-stdin`; give one limited to that repository) or over SSH; git inside the station clears the machine's credential helpers and keeps the token in the root, so no keychain copy is left.
+- station: zsh startup and history stay in the root (`ZDOTDIR`; macOS `/etc/zshrc` overrides `HISTFILE`).
+- station: agent logins added to the macOS keychain after setup (names matched against Claude Code, Codex, OpenAI; recorded at setup) are removed on uninstall, and `verify` reports any that remain.
+
 ## 0.1.18 — 2026-12-15
 
 Found on a wiki written from two machines: one ran on US Eastern time, the other on Shanghai time,

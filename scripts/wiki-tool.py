@@ -16,6 +16,8 @@ SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), e
     wiki-tool.py where                          # which wiki this resolves to, and why
     wiki-tool.py register                       # make --wiki (or ./) the default wiki on this machine
     wiki-tool.py update [--check]               # is there a newer release of this skill? install it
+    wiki-tool.py export NAME --to DIR           # pages marked visibility: [NAME] / [share] → DIR
+    wiki-tool.py import NAME --from DIR         # edits made there back into the wiki
 
 Exit codes: 0 ok, 1 problems found (check) or refused (new/init), 2 usage / wiki not found.
 """
@@ -31,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.18"
+TOOL_VERSION = "0.1.19"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -211,9 +213,14 @@ def read_page(path: Path):
 # ---------------------------------------------------------------------------
 # Wiki context
 
+def state_home() -> Path:
+    """This tool's own folder on the machine; $LLM_WIKI_YTPLUS_HOME moves it (a station keeps it inside its root)."""
+    return Path(os.environ.get("LLM_WIKI_YTPLUS_HOME") or Path.home() / ".llm-wiki-ytplus").expanduser()
+
+
 def registry_file() -> Path:
     """Where the machine's default wiki is remembered, so a new agent session in any folder finds it."""
-    return Path.home() / ".llm-wiki-ytplus" / "default_wiki"
+    return state_home() / "default_wiki"
 
 
 def registered_wiki() -> Path | None:
@@ -289,7 +296,7 @@ _POINTER_RE = re.compile(r"\n*<!-- BEGIN llm-wiki-ytplus pointer.*?<!-- END llm-
 
 
 def extra_agent_files_registry() -> Path:
-    return Path.home() / ".llm-wiki-ytplus" / "agent_files"
+    return state_home() / "agent_files"
 
 
 def agent_files() -> dict:
@@ -516,7 +523,7 @@ def write_pointers(wiki: Path, extra: list = ()) -> list:
 
 
 def no_agents_marker() -> Path:
-    return Path.home() / ".llm-wiki-ytplus" / "no_agents"   # the user ran `register --no-agents`
+    return state_home() / "no_agents"   # the user ran `register --no-agents`
 
 
 def heal_pointers() -> None:
@@ -1048,6 +1055,10 @@ def cmd_check(wiki: Path, args) -> int:
         if (wiki / guide).exists() and "TODO(init)" in (wiki / guide).read_text(encoding="utf-8", errors="replace"):
             add("warn", "guide", f"{guide} is still the init stub; write it from references/user-guide-template.md")
 
+    if not args.leak_only:
+        for sev, msg in export_check(wiki):
+            add(sev, "export", msg)
+
     latest = None if args.leak_only else latest_release(cached=True)
     if latest and version_tuple(latest) > version_tuple(TOOL_VERSION):
         add("warn", "update", f"{PRODUCT} {latest} is out (this is {TOOL_VERSION}); `wiki-tool.py update` installs it")
@@ -1058,7 +1069,7 @@ def cmd_check(wiki: Path, args) -> int:
             print(f"[{tag}] {msg}")
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
-    order = ["LEAK", "version", "schema", "date", "broken", "frontmatter", "field", "index", "agents",
+    order = ["LEAK", "export", "version", "schema", "date", "broken", "frontmatter", "field", "index", "agents",
              "owner", "update", "secret", "budget", "search", "filing", "subtype", "tag", "contested", "stale",
              "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
@@ -1629,6 +1640,374 @@ def cmd_register(wiki: Path, args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Exports: hand part of the wiki to another place (a work machine, a team) and keep the rest home.
+# A page joins export NAME with `visibility: [NAME]`: that place may edit it, and `import` brings
+# the edits back. `visibility: [share]` joins every export read-only (methods, standards). No field:
+# the page stays home. SCHEMA declares an export under a heading marked `<!-- export: NAME -->`;
+# each "- `regex`" line in that section is a term that must never leave (names of other businesses,
+# private people). The export is generated: one source of truth, the wiki.
+
+SHARE = "share"
+EXPORT_STATE = ".export.json"
+EXPORT_INBOX = "inbox.md"
+EXPORT_PREFS = "preferences.md"
+_EXPORT_TERM_RE = re.compile(r"^\s*[-*]\s*`([^`]+)`\s*(?:(?:→|->)\s*(\S.*?)\s*$|(?:[—–-].*)?$)")
+_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
+_PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
+
+EXPORT_TEXT = {
+    "zh": {
+        "private": "（未导出）",
+        "schema": "# 本库规则\n\n本库是导出件：只有正本里标了 `visibility: [{name}]` 和 `visibility: [share]` 的页，"
+                  "由 `wiki-tool.py export {name}` 生成；别的内容不在这里，也别去找。\n\n"
+                  "- 标 `visibility: [{name}]` 的页可以直接改、也可以新建（新页同样标这个字段）。改完提交、推送，"
+                  "正本那边用 `wiki-tool.py import {name}` 收回。\n"
+                  "- 标 `visibility: [share]` 的页、`preferences.md`、`index.md` 和本页每次导出都会被覆盖：别改。"
+                  "想改的、被纠正的偏好、新学到的做法，写进 `inbox.md`，一条一行，带日期。\n"
+                  "- 链接指向的页不在这里，就是正本里留在家里的页：看不到，链接照原样留着。\n"
+                  "- 写法沿用正本的约定：页面只写现状，事实带说出的日期，同一事实只存一处。\n",
+        "index": "# 目录\n\n导出件 `{name}` 的全部页面（{n} 页）。偏好见 [[preferences]]，要带回正本的话写进 `inbox.md`。\n",
+        "prefs": "# 偏好\n\n> 从正本的偏好页导出，只读；要改写进 `inbox.md`。\n\n",
+        "inbox": "# 收件箱\n\n要带回正本的话写在下面：被纠正的偏好、只读页想改的地方、新学到的做法。一条一行，带日期。\n\n",
+        "log": "# 日志\n",
+    },
+    "en": {
+        "private": "(not exported)",
+        "schema": "# Rules of this wiki\n\nThis wiki is an export: only the pages marked `visibility: [{name}]` or "
+                  "`visibility: [share]` in the source wiki, written by `wiki-tool.py export {name}`. Nothing else "
+                  "is here; do not look for it.\n\n"
+                  "- Pages marked `visibility: [{name}]` may be edited, and new ones added (mark them the same). "
+                  "Commit and push; the source wiki takes them back with `wiki-tool.py import {name}`.\n"
+                  "- Pages marked `visibility: [share]`, `preferences.md`, `index.md` and this page are rewritten "
+                  "on every export: do not edit them. Changes you want there, corrected preferences and new "
+                  "lessons go in `inbox.md`, one dated line each.\n"
+                  "- A link to a page that is not here points to a page that stayed home: leave it as it is.\n"
+                  "- The source wiki's conventions hold: pages say what stands now, facts carry the date they "
+                  "were said, one fact in one place.\n",
+        "index": "# Index\n\nEvery page of export `{name}` ({n} pages). Preferences: [[preferences]]; anything "
+                 "for the source wiki goes in `inbox.md`.\n",
+        "prefs": "# Preferences\n\n> Exported from the source wiki's preferences page; read-only. Changes go in `inbox.md`.\n\n",
+        "inbox": "# Inbox\n\nFor the source wiki, one dated line each: corrected preferences, changes to read-only "
+                 "pages, new lessons.\n\n",
+        "log": "# Log\n",
+    },
+}
+
+
+def _sha(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def export_decls(schema_text: str) -> dict:
+    """{name: [term regex]} from SCHEMA headings marked `<!-- export: NAME -->`. A term line may end in
+    "→ replacement": read-only pages then go out with the replacement instead of being refused."""
+    lines, out = schema_text.splitlines(), {}
+    for i, l in enumerate(lines):
+        m = re.search(r"<!--\s*export:\s*([\w.-]+)\s*-->", l) if l.startswith("#") else None
+        if not m:
+            continue
+        level, terms = len(l) - len(l.lstrip("#")), []
+        for x in lines[i + 1:]:
+            if x.startswith("#") and len(x) - len(x.lstrip("#")) <= level:
+                break
+            t = _EXPORT_TERM_RE.match(x)
+            if t:
+                terms.append((t.group(1), t.group(2)) if t.group(2) else t.group(1))
+        out[m.group(1)] = terms
+    return out
+
+
+def page_visibility(fm: dict) -> list:
+    v = fm.get("visibility") or []
+    return [str(x).strip().lower() for x in (v if isinstance(v, list) else [v]) if str(x).strip()]
+
+
+def _term_hits(text: str, terms: list) -> list:
+    """[(line no., term, snippet)] for every term found, case-insensitive."""
+    rxs = []
+    for t in terms:
+        t = t[0] if isinstance(t, tuple) else t
+        try:
+            rxs.append((t, re.compile(t, re.I)))
+        except re.error:
+            rxs.append((t, re.compile(re.escape(t), re.I)))
+    hits = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for t, rx in rxs:
+            m = rx.search(line)
+            if m:
+                a = max(0, m.start() - 20)
+                hits.append((n, t, line[a:m.end() + 20].strip()))
+    return hits
+
+
+def _render_links(text: str, keep: set, label: str) -> str:
+    def sub(m):
+        inner = m.group(1)
+        target = inner.split("|")[0].split("#")[0].strip()
+        if target in keep:
+            return m.group(0)
+        return inner.split("|", 1)[1].strip() if "|" in inner else label
+    return _LINK_RE.sub(sub, text)
+
+
+def _replace_terms(text: str, terms: list) -> str:
+    """Apply the "→ replacement" of each term that has one, longest pattern first."""
+    for t, rep in sorted((x for x in terms if isinstance(x, tuple)), key=lambda x: -len(x[0])):
+        try:
+            rx = re.compile(t, re.I)
+        except re.error:
+            rx = re.compile(re.escape(t), re.I)
+        text = rx.sub(rep.replace("\\", "\\\\"), text)
+    return text
+
+
+def _drop_parens(text: str, terms: list) -> str:
+    """Remove parenthesised asides (the dated stories behind a rule) that name an excluded term."""
+    def sub(m):
+        return "" if _term_hits(m.group(0), terms) else m.group(0)
+    prev = None
+    while prev != text:
+        prev, text = text, _PAREN_RE.sub(sub, text)
+    return text
+
+
+def export_pages(wiki: Path, name: str) -> tuple:
+    """([(rel, writable)], keep stems) of the pages that join export `name`."""
+    out = []
+    for d in PAGE_DIRS:
+        for p in all_md(wiki, d):
+            if is_template(p) or is_index(p):
+                continue
+            vis = page_visibility(read_page(p)[0])
+            if name in vis or SHARE in vis:
+                out.append((p.relative_to(wiki).as_posix(), name in vis))
+    return out, {Path(r).stem for r, _ in out} | {Path(EXPORT_PREFS).stem}
+
+
+def build_export(wiki: Path, name: str, terms: list) -> tuple:
+    """(files {rel: text}, writable [rel], problems [(rel, line, message)]). Nothing is written.
+    Read-only pages lose their links to pages that stay home (the link text, or a placeholder, remains)."""
+    s = load_settings(wiki)
+    lang = "zh" if str(s.get("language", "")).lower().startswith("zh") else "en"
+    tx = EXPORT_TEXT[lang]
+    pages, keep = export_pages(wiki, name)
+    files, writable, problems, index_lines = {}, [], [], []
+    for rel, w in pages:
+        fm, body, text = read_page(wiki / rel)
+        if w:
+            # kept byte for byte, so `import` can bring edits back without losing links; a link to a
+            # page that stays home goes out as a name only (the term check covers names too)
+            writable.append(rel)
+            files[rel] = text
+        else:
+            hard = [t for t in terms if not isinstance(t, tuple)]
+            files[rel] = _replace_terms(_render_links(_drop_parens(text, hard), keep, tx["private"]), terms)
+        title = str(fm.get("title") or Path(rel).stem)
+        index_lines.append((rel.split("/")[0] if not rel.startswith(ENTITY_DIR) else "/".join(rel.split("/")[:2]),
+                            f"- [[{Path(rel).stem}]] — {title}"))
+    prefs = str(s.get("agent_preferences_page") or "").strip()
+    if prefs and (wiki / prefs).is_file():
+        text = preferences_text(wiki, prefs).replace("#### ", "## ")
+        text = _replace_terms(_render_links(_drop_parens(text, [t for t in terms if not isinstance(t, tuple)]),
+                                            keep, tx["private"]), terms)
+        files[EXPORT_PREFS] = f"---\ntitle: {tx['prefs'].splitlines()[0][2:]}\nvisibility: [{SHARE}]\n---\n" \
+                              + tx["prefs"] + text.strip() + "\n"
+    start = [p for p in (s.get("agent_start_pages") or []) if p in files]
+    tz = s.get("timezone") or ""
+    files["SCHEMA.md"] = (f"---\nmanaged_by: {PRODUCT}\nrequires_skill: {TOOL_VERSION}\nlanguage: {s.get('language', 'en')}\n"
+                          + (f"timezone: {tz}\n" if tz else "")
+                          + (f"agent_preferences_page: {EXPORT_PREFS}\n" if EXPORT_PREFS in files else "")
+                          + f"agent_start_pages: [{', '.join(start)}]\nexport_of: {name}\n---\n\n"
+                          + tx["schema"].format(name=name))
+    groups: dict = {}
+    for key, line in index_lines:
+        groups.setdefault(key, []).append(line)
+    body = tx["index"].format(name=name, n=len(pages))
+    for key in sorted(groups):
+        body += f"\n## {key} <!-- section: {key} -->\n" + "\n".join(sorted(groups[key])) + "\n"
+    files["index.md"] = body
+    for rel, text in files.items():
+        for n, term, snip in _term_hits(text, terms):
+            problems.append((rel, n, f"names `{term}`, which must not leave: …{snip}…"))
+        for label, prefix in scan_text(text):
+            problems.append((rel, 0, f"looks like a secret ({label}: {prefix}…)"))
+    return files, writable, problems
+
+
+def _export_target(args) -> Path:
+    return Path(args.to).expanduser().resolve()
+
+
+def _read_state(out: Path) -> dict:
+    import json
+    f = out / EXPORT_STATE
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+
+
+def _edited_there(out: Path, state: dict, name: str, wiki: Path) -> list:
+    """Editable pages changed or added in the export since it was written and not yet in the wiki."""
+    def pending(rel):
+        there = (out / rel).read_text(encoding="utf-8")
+        here = wiki / rel
+        return not (here.is_file() and here.read_text(encoding="utf-8") == there)
+    edited = [rel for rel in state.get("writable", [])
+              if (out / rel).is_file() and _sha((out / rel).read_text(encoding="utf-8")) != state["files"].get(rel)
+              and pending(rel)]
+    for d in PAGE_DIRS:
+        for p in all_md(out, d):
+            rel = p.relative_to(out).as_posix()
+            if rel not in state.get("files", {}) and name in page_visibility(read_page(p)[0]) and pending(rel):
+                edited.append(rel)
+    return edited
+
+
+def cmd_export(wiki: Path, args) -> int:
+    import json
+    name = args.name
+    decls = export_decls((wiki / "SCHEMA.md").read_text(encoding="utf-8", errors="replace")) \
+        if (wiki / "SCHEMA.md").exists() else {}
+    if name not in decls:
+        print(f"no export named {name!r} in SCHEMA.md (declared: {', '.join(decls) or 'none'}). Add a heading "
+              f"`## … <!-- export: {name} -->` with the terms that must not leave, one \"- `term`\" each.",
+              file=sys.stderr)
+        return 2
+    out = _export_target(args)
+    if out == wiki.resolve() or wiki.resolve() in out.parents:
+        print(f"refusing to export into the wiki itself ({out})", file=sys.stderr)
+        return 2
+    state = _read_state(out)
+    if state and state.get("name") != name:
+        print(f"{out} holds export {state.get('name')!r}, not {name!r}", file=sys.stderr)
+        return 2
+    edited = _edited_there(out, state, name, wiki) if state else []
+    if edited and not args.force:
+        print("these pages were changed there and not brought back yet; run `wiki-tool.py import "
+              f"{name} --from {out}` first (or --force to overwrite them):\n  " + "\n  ".join(edited), file=sys.stderr)
+        return 1
+    files, writable, problems = build_export(wiki, name, decls[name])
+    if problems:
+        print(f"export {name}: nothing written, {len(problems)} problem(s) to fix in the wiki first:")
+        for rel, n, msg in problems:
+            print(f"  {rel}{':' + str(n) if n else ''}  {msg}")
+        return 1
+    lang = "zh" if str(load_settings(wiki).get("language", "")).lower().startswith("zh") else "en"
+    out.mkdir(parents=True, exist_ok=True)
+    touched = []
+    for rel, text in files.items():
+        f = out / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if not f.is_file() or f.read_text(encoding="utf-8") != text:
+            f.write_text(text, encoding="utf-8")
+            touched.append(rel)
+    removed = [rel for rel in state.get("files", {}) if rel not in files and (out / rel).is_file()]
+    for rel in removed:
+        (out / rel).unlink()
+    for rel, seed in ((EXPORT_INBOX, EXPORT_TEXT[lang]["inbox"]), ("log.md", EXPORT_TEXT[lang]["log"])):
+        if not (out / rel).exists():
+            (out / rel).write_text(seed, encoding="utf-8")
+            touched.append(rel)
+    n_pages = len([r for r in files if r.split("/")[0] in PAGE_DIRS])
+    with (out / "log.md").open("a", encoding="utf-8") as fh:
+        fh.write(f"\n## [{today().isoformat()}] export | {n_pages} pages, {len(touched)} file(s) changed\n")
+    commit = _git_out(wiki, "rev-parse", "HEAD")
+    new_state = {"name": name, "product": PRODUCT, "version": TOOL_VERSION, "source_commit": commit,
+                 "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                 "writable": sorted(writable), "files": {rel: _sha(t) for rel, t in sorted(files.items())}}
+    (out / EXPORT_STATE).write_text(json.dumps(new_state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"export {name}: {n_pages} pages ({len(writable)} editable there) → {out}; "
+          f"{len(touched)} written, {len(removed)} removed")
+    if (out / ".git").exists() and not args.no_commit:
+        paths = sorted(set(touched + removed + [EXPORT_STATE, "log.md"]))
+        subprocess.run(["git", "-C", str(out), "add", "--", *paths], capture_output=True)
+        r = subprocess.run(["git", "-C", str(out), "commit", "-q", "-m",
+                            f"export {name}: {n_pages} pages ({today().isoformat()})"], capture_output=True, text=True)
+        print("committed in the export repository; push it" if r.returncode == 0 else "nothing new to commit")
+    return 0
+
+
+def _git_out(where: Path, *a) -> str:
+    r = subprocess.run(["git", "-C", str(where), *a], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def cmd_import(wiki: Path, args) -> int:
+    src = Path(args.from_).expanduser().resolve()
+    state = _read_state(src)
+    if not state:
+        print(f"{src} is not an export (no {EXPORT_STATE})", file=sys.stderr)
+        return 2
+    if state.get("name") != args.name:
+        print(f"{src} holds export {state.get('name')!r}, not {args.name!r}", file=sys.stderr)
+        return 2
+    applied, created, conflicts, ignored, gone = [], [], [], [], []
+    for rel in _edited_there(src, state, args.name, wiki):
+        there = (src / rel).read_text(encoding="utf-8")
+        here = wiki / rel
+        if rel in state["files"]:
+            if here.is_file() and _sha(here.read_text(encoding="utf-8")) == state["files"][rel]:
+                here.write_text(there, encoding="utf-8")
+                applied.append(rel)
+            else:
+                conflicts.append(rel)
+        elif not here.exists():
+            here.parent.mkdir(parents=True, exist_ok=True)
+            here.write_text(there, encoding="utf-8")
+            created.append(rel)
+        else:
+            conflicts.append(rel)
+    for rel, h in state["files"].items():
+        f = src / rel
+        if rel in state["writable"]:
+            if not f.exists():
+                gone.append(rel)
+        elif f.is_file() and _sha(f.read_text(encoding="utf-8")) != h:
+            ignored.append(rel)
+    inbox = src / EXPORT_INBOX
+    lang = "zh" if str(load_settings(wiki).get("language", "")).lower().startswith("zh") else "en"
+    seed = EXPORT_TEXT[lang]["inbox"]
+    notes = inbox.read_text(encoding="utf-8")[len(seed):].strip() if inbox.is_file() and \
+        inbox.read_text(encoding="utf-8").startswith(seed) else (inbox.read_text(encoding="utf-8").strip() if inbox.is_file() else "")
+    print(f"import {args.name} from {src}:")
+    for label, items in (("updated here", applied), ("new pages here (add each to index.md)", created),
+                         ("changed on both sides, left for you to merge by hand", conflicts),
+                         ("deleted there, still here (delete by hand if meant)", gone),
+                         ("read-only there but edited (ignored; the next export overwrites them)", ignored)):
+        if items:
+            print(f"  {label}:\n    " + "\n    ".join(items))
+    if not (applied or created or conflicts or gone or ignored):
+        print("  no page changes")
+    if notes:
+        print("  inbox (fold each line into the right page, then run with --clear-inbox):\n    "
+              + "\n    ".join(notes.splitlines()))
+    if args.clear_inbox and inbox.is_file():
+        inbox.write_text(seed, encoding="utf-8")
+        print("  inbox cleared there; commit and push the export repository")
+    if applied or created:
+        print("  commit those files here by name, then export again")
+    return 1 if conflicts else 0
+
+
+def export_check(wiki: Path) -> list:
+    """(severity, message) for `check`: pages headed for an export that would be refused."""
+    schema = wiki / "SCHEMA.md"
+    decls = export_decls(schema.read_text(encoding="utf-8", errors="replace")) if schema.exists() else {}
+    out = []
+    known = set(decls) | {SHARE}
+    for d in PAGE_DIRS:
+        for p in all_md(wiki, d):
+            for v in page_visibility(read_page(p)[0]):
+                if v not in known:
+                    out.append(("warn", f"{p.relative_to(wiki).as_posix()}: visibility `{v}` is not an export "
+                                        f"declared in SCHEMA.md (declared: {', '.join(sorted(known))})"))
+    for name, terms in decls.items():
+        for rel, n, msg in build_export(wiki, name, terms)[2]:
+            out.append(("error", f"export {name}: {rel}{':' + str(n) if n else ''} {msg}"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # hooks
 
 HOOK_DRIVER = r'''
@@ -1786,6 +2165,20 @@ def main() -> int:
                    help="only print the pointer text, for the agent to put wherever its own tool loads "
                         "instructions in every session (memory, rules, a settings field)")
     p.set_defaults(func=cmd_register)
+
+    p = sub.add_parser("export", help="write the pages marked for export NAME (visibility: [NAME] / [share]) "
+                                      "into another folder, usually a clone of that export's repository")
+    p.add_argument("name")
+    p.add_argument("--to", required=True, help="the export folder (a git clone: the change is committed there)")
+    p.add_argument("--force", action="store_true", help="overwrite pages edited there and not imported yet")
+    p.add_argument("--no-commit", action="store_true")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="bring edits made in export NAME back into the wiki; prints its inbox")
+    p.add_argument("name")
+    p.add_argument("--from", dest="from_", required=True, help="the export folder")
+    p.add_argument("--clear-inbox", action="store_true", help="empty the export's inbox once its lines are filed")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("update", help="check for a newer release of this skill and install it")
     p.add_argument("--check", action="store_true", help="only report; change nothing")

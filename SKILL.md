@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.18
+version: 0.1.19
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -42,7 +42,7 @@ twice, the same text from two files, or far more than 200 lines → fix it and t
 **Standing preferences** ("stop and tell me when stuck", tone, what to ask first): one dated line each
 on the preferences page, never a new page; keep it under 80 lines. After editing it, run `register`
 so every tool's copy follows. A wiki without one: create it, set `agent_preferences_page`, `register`.
-Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|index|hook|where|register|update`;
+Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|index|hook|where|register|update|export|import`;
 its `--help` is the truth when it differs from these docs.
 **First use in a session:** run `wiki-tool.py update --quiet`. It is silent unless a newer release is out
 (looked up at most once a day) or a pointer needed fixing; then tell the user in a sentence or two and
@@ -59,6 +59,7 @@ No `SCHEMA.md` → run the interview in `references/init-interview.md`.
 | Take in a folder of files ("收进知识库") | `references/workflows.md` § A pile of files; the last reply is its step-7 report, six headings | — |
 | List what is open or waits on the user | `wiki-tool.py pending`, then the evidence it lists | the start page alone |
 | Lint | `wiki-tool.py check`, then `operations.md` § Lint | — |
+| Hand part of the wiki to a work machine or team; leave it clean | `operations.md` § Exports | — |
 | History | `grep "^## \[" log.md \| tail`; one page: `git log -p <page>` | the whole log |
 
 Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.

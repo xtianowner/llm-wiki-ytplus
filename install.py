@@ -32,9 +32,10 @@ from pathlib import Path
 PRODUCT = "llm-wiki-ytplus"
 SRC = Path(__file__).resolve().parent
 MANIFEST = ".install.json"
-CORE = ["SKILL.md", "LICENSE", "references", "scripts/wiki-tool.py"]
+CORE = ["SKILL.md", "LICENSE", "references", "scripts/wiki-tool.py", "scripts/station.py"]
 MODULES = {"personal-it": ["examples/personal-it"]}
-BACKUPS = Path(os.environ.get("LLM_WIKI_YTPLUS_BACKUPS", Path.home() / ".llm-wiki-ytplus" / "backups"))
+BACKUPS = Path(os.environ.get("LLM_WIKI_YTPLUS_BACKUPS")
+               or Path(os.environ.get("LLM_WIKI_YTPLUS_HOME") or Path.home() / ".llm-wiki-ytplus") / "backups")
 
 
 def tool_dirs() -> dict:

@@ -172,6 +172,41 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
   concepts mentioned without their own page, missing cross-links, gaps a web search could fill;
   suggest new questions and sources.
 
+## Exports: part of the wiki somewhere else
+
+For when part of what the wiki holds is needed where the rest must not go: a work computer, a team.
+The wiki stays the one source of truth; the export is generated from it.
+
+- **Mark pages.** `visibility: [NAME]` puts a page in export NAME, and that place may edit it.
+  `visibility: [share]` puts it in every export, read-only there (methods, standards, design rules).
+  No field: it stays home. Visibility goes by who may read it, not by topic: the user's private view
+  of a colleague stays home even when it is about the work.
+- **Declare the export in SCHEMA.md**: a heading marked `<!-- export: NAME -->`, and under it one
+  "- `term`" line per term that must never leave (other businesses, private people; a term is a regex).
+  "- `term` → words" also gives a replacement: read-only pages and the preferences page go out with it
+  (attribution kept at home, a neutral word there), and on them an aside in brackets that names a term
+  without one is dropped; editable pages go out as they are and must be free of every term.
+- **`wiki-tool.py export NAME --to DIR`** writes the marked pages, a preferences page made from
+  `agent_preferences_page` (asides in brackets that name a term are dropped; the rules stay), its own
+  `SCHEMA.md`, `index.md`, `log.md` and an `inbox.md`. Links to pages that stay home become plain text.
+  An editable page goes out byte for byte, so its links to pages that stay home go out as names that
+  do not open there, and `import` loses nothing. It writes nothing and lists file:line when a page
+  (link names included) names a term or looks like a secret: fix the page in the wiki (rewrite the example in
+  general words, or move it to a page that stays home), never by loosening the terms. `check` reports
+  the same as `[export]`. In a git clone it commits with a message that does not name the wiki; push it.
+- **`wiki-tool.py import NAME --from DIR`** brings back pages edited or added there, leaves a page
+  changed on both sides for you to merge, and prints the inbox. File each inbox line into the right
+  page (preferences into the preferences page), commit by name, run with `--clear-inbox`, then export again.
+  `export` refuses while edits there are not imported.
+- **On the other machine, `scripts/station.py setup --root ~/.NAME.noindex --repo URL --name NAME`**
+  keeps everything under one folder: the clone, the agent tools' config and session history
+  (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), shell and REPL history, the tmux setup, its own repository key.
+  `bin/sj` (over SSH: `ssh -t host ~/.NAME.noindex/bin/sj`) opens tmux with all of it set. Give the
+  repository only that key; revoking it on the server cuts the machine off without touching it.
+  `station.py uninstall` stops the session, deletes the folder, then searches every file changed since
+  setup for the canary written into the agents' instructions and for lines of the export, and lists
+  what it found. "clean" is the evidence to report.
+
 ## Before and after every write
 
 - **Re-read the page right before editing** — another session or agent may have changed it. After
