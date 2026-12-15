@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.19"
+TOOL_VERSION = "0.1.20"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -1846,6 +1846,40 @@ def _read_state(out: Path) -> dict:
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
 
 
+def _log_entries(text: str) -> list:
+    """The `## [date] ...` entries of a log, each with the lines under it."""
+    out, cur = [], None
+    for line in text.splitlines():
+        if line.startswith("## ["):
+            cur = [line]
+            out.append(cur)
+        elif cur is not None:
+            cur.append(line)
+    return ["\n".join(e).rstrip() for e in out]
+
+
+def _new_log_entries(out: Path, state: dict) -> list:
+    """Entries written there since the last export or import (the export's own lines excluded)."""
+    f = out / "log.md"
+    if not f.is_file():
+        return []
+    seen = set(state.get("log_seen", []))
+    return [e for e in _log_entries(f.read_text(encoding="utf-8"))
+            if _sha(e) not in seen and "] export |" not in e.splitlines()[0]]
+
+
+def _inbox_notes(out: Path, wiki: Path) -> str:
+    inbox = out / EXPORT_INBOX
+    if not inbox.is_file():
+        return ""
+    lang = "zh" if str(load_settings(wiki).get("language", "")).lower().startswith("zh") else "en"
+    seed, text = EXPORT_TEXT[lang]["inbox"], inbox.read_text(encoding="utf-8")
+    return (text[len(seed):] if text.startswith(seed) else text).strip()
+
+
+EXPORT_GITATTRIBUTES = "# both sides only append to these: keep every line when two pushes cross\nlog.md merge=union\ninbox.md merge=union\n"
+
+
 def _edited_there(out: Path, state: dict, name: str, wiki: Path) -> list:
     """Editable pages changed or added in the export since it was written and not yet in the wiki."""
     def pending(rel):
@@ -1882,6 +1916,8 @@ def cmd_export(wiki: Path, args) -> int:
         print(f"{out} holds export {state.get('name')!r}, not {name!r}", file=sys.stderr)
         return 2
     edited = _edited_there(out, state, name, wiki) if state else []
+    if state and _new_log_entries(out, state):
+        edited.append("log.md (new entries)")
     if edited and not args.force:
         print("these pages were changed there and not brought back yet; run `wiki-tool.py import "
               f"{name} --from {out}` first (or --force to overwrite them):\n  " + "\n  ".join(edited), file=sys.stderr)
@@ -1904,23 +1940,36 @@ def cmd_export(wiki: Path, args) -> int:
     removed = [rel for rel in state.get("files", {}) if rel not in files and (out / rel).is_file()]
     for rel in removed:
         (out / rel).unlink()
-    for rel, seed in ((EXPORT_INBOX, EXPORT_TEXT[lang]["inbox"]), ("log.md", EXPORT_TEXT[lang]["log"])):
+    for rel, seed in ((EXPORT_INBOX, EXPORT_TEXT[lang]["inbox"]), ("log.md", EXPORT_TEXT[lang]["log"]),
+                      (".gitattributes", EXPORT_GITATTRIBUTES)):
         if not (out / rel).exists():
             (out / rel).write_text(seed, encoding="utf-8")
             touched.append(rel)
     n_pages = len([r for r in files if r.split("/")[0] in PAGE_DIRS])
-    with (out / "log.md").open("a", encoding="utf-8") as fh:
-        fh.write(f"\n## [{today().isoformat()}] export | {n_pages} pages, {len(touched)} file(s) changed\n")
+    changed = bool(touched or removed)
+    if changed:
+        with (out / "log.md").open("a", encoding="utf-8") as fh:
+            fh.write(f"\n## [{today().isoformat()}] export | {n_pages} pages, {len(touched)} file(s) changed\n")
+    seen = [_sha(e) for e in _log_entries((out / "log.md").read_text(encoding="utf-8"))]
     commit = _git_out(wiki, "rev-parse", "HEAD")
     new_state = {"name": name, "product": PRODUCT, "version": TOOL_VERSION, "source_commit": commit,
                  "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                 "writable": sorted(writable), "files": {rel: _sha(t) for rel, t in sorted(files.items())}}
-    (out / EXPORT_STATE).write_text(json.dumps(new_state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                 "writable": sorted(writable), "files": {rel: _sha(t) for rel, t in sorted(files.items())},
+                 "log_seen": seen}
+    same = {k: v for k, v in state.items() if k not in ("source_commit", "exported_at", "version")} == \
+        {k: v for k, v in new_state.items() if k not in ("source_commit", "exported_at", "version")}
+    if changed or not same:
+        (out / EXPORT_STATE).write_text(json.dumps(new_state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"export {name}: {n_pages} pages ({len(writable)} editable there) → {out}; "
           f"{len(touched)} written, {len(removed)} removed")
     if (out / ".git").exists() and not args.no_commit:
-        paths = sorted(set(touched + removed + [EXPORT_STATE, "log.md"]))
-        subprocess.run(["git", "-C", str(out), "add", "--", *paths], capture_output=True)
+        dirty = subprocess.run(["git", "-C", str(out), "status", "--porcelain", "-z", "--", EXPORT_STATE, "log.md",
+                                EXPORT_INBOX], capture_output=True, text=True).stdout
+        paths = sorted(set(touched + removed + [e[3:] for e in dirty.split("\0") if len(e) > 3]))
+        if not paths:
+            print("nothing new to commit")
+            return 0
+        subprocess.run(["git", "-C", str(out), "add", "-A", "--", *paths], capture_output=True)
         r = subprocess.run(["git", "-C", str(out), "commit", "-q", "-m",
                             f"export {name}: {n_pages} pages ({today().isoformat()})"], capture_output=True, text=True)
         print("committed in the export repository; push it" if r.returncode == 0 else "nothing new to commit")
@@ -1964,13 +2013,14 @@ def cmd_import(wiki: Path, args) -> int:
                 gone.append(rel)
         elif f.is_file() and _sha(f.read_text(encoding="utf-8")) != h:
             ignored.append(rel)
-    inbox = src / EXPORT_INBOX
     lang = "zh" if str(load_settings(wiki).get("language", "")).lower().startswith("zh") else "en"
     seed = EXPORT_TEXT[lang]["inbox"]
-    notes = inbox.read_text(encoding="utf-8")[len(seed):].strip() if inbox.is_file() and \
-        inbox.read_text(encoding="utf-8").startswith(seed) else (inbox.read_text(encoding="utf-8").strip() if inbox.is_file() else "")
+    inbox = src / EXPORT_INBOX
+    notes = _inbox_notes(src, wiki)
+    entries = _new_log_entries(src, state)
     print(f"import {args.name} from {src}:")
-    for label, items in (("updated here", applied), ("new pages here (add each to index.md)", created),
+    for label, items in (("updated here", applied), ("new pages here" + ("" if args.apply else " (add each to index.md)"),
+                                                     created),
                          ("changed on both sides, left for you to merge by hand", conflicts),
                          ("deleted there, still here (delete by hand if meant)", gone),
                          ("read-only there but edited (ignored; the next export overwrites them)", ignored)):
@@ -1978,14 +2028,64 @@ def cmd_import(wiki: Path, args) -> int:
             print(f"  {label}:\n    " + "\n    ".join(items))
     if not (applied or created or conflicts or gone or ignored):
         print("  no page changes")
+    if entries and not args.apply:
+        print(f"  {len(entries)} new log entr(ies) there (--apply copies them into log.md here)")
     if notes:
-        print("  inbox (fold each line into the right page, then run with --clear-inbox):\n    "
-              + "\n    ".join(notes.splitlines()))
-    if args.clear_inbox and inbox.is_file():
-        inbox.write_text(seed, encoding="utf-8")
-        print("  inbox cleared there; commit and push the export repository")
-    if applied or created:
-        print("  commit those files here by name, then export again")
+        print("  inbox" + (" (copied into log.md here to fold into the right pages):" if args.apply else
+                           " (fold each line into the right page, then run with --clear-inbox):")
+              + "\n    " + "\n    ".join(notes.splitlines()))
+    if not args.apply:
+        if args.clear_inbox and inbox.is_file():
+            inbox.write_text(seed, encoding="utf-8")
+            print("  inbox cleared there; commit and push the export repository")
+        if applied or created:
+            print("  commit those files here by name, then export again")
+        return 1 if conflicts else 0
+    return _import_apply(wiki, src, state, args.name, applied, created, entries, notes, seed, conflicts)
+
+
+def _import_apply(wiki, src, state, name, applied, created, entries, notes, seed, conflicts) -> int:
+    """--apply: index lines for new pages, the log entries and inbox lines into log.md, one commit by name."""
+    import json
+    in_git = (wiki / ".git").exists()
+    shared = ["index.md", "log.md"]
+    dirty_before = _git_out(wiki, "status", "--porcelain", "--", *shared) if in_git else ""
+    touched = list(applied) + list(created)
+    for rel in created:
+        meta = read_page(wiki / rel)[0]
+        title = str(meta.get("title") or "").strip()
+        _index_insert(wiki, str(Path(rel).parent.as_posix()), f"- [[{Path(rel).stem}]]" + (f" — {title}" if title else ""))
+    if created:
+        touched.append("index.md")
+    add = []
+    for e in entries:
+        head, *rest = e.splitlines()
+        add.append(re.sub(r"^(## \[[^\]]*\]\s*[^|]*\|\s*)", rf"\1{name}: ", head) + ("\n" + "\n".join(rest) if rest else ""))
+    if notes:
+        add.append(f"## [{today().isoformat()}] inbox | {name}: fold these into the right pages\n" + "\n".join(
+            l if l.lstrip().startswith(("-", "*")) else "- " + l for l in notes.splitlines() if l.strip()))
+    if add:
+        with (wiki / "log.md").open("a", encoding="utf-8") as fh:
+            fh.write("\n" + "\n\n".join(add) + "\n")
+        touched.append("log.md")
+    # what was carried is marked in the export, so it is not carried twice
+    st = dict(state)
+    st["log_seen"] = sorted(set(state.get("log_seen", [])) | {_sha(e) for e in entries})
+    (src / EXPORT_STATE).write_text(json.dumps(st, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if notes:
+        (src / EXPORT_INBOX).write_text(seed, encoding="utf-8")
+    if not touched:
+        return 1 if conflicts else 0
+    if not in_git:
+        return 1 if conflicts else 0
+    if dirty_before:
+        print("  index.md or log.md had changes of someone else's here: written, not committed; commit by hand")
+        return 3
+    subprocess.run(["git", "-C", str(wiki), "add", "--", *sorted(set(touched))], capture_output=True)
+    r = subprocess.run(["git", "-C", str(wiki), "commit", "-q", "-m",
+                        f"import {name}: {len(applied)} updated, {len(created)} new, {len(entries)} log entr(ies)"
+                        + (", inbox" if notes else "")], capture_output=True, text=True)
+    print("  committed here: " + ("yes" if r.returncode == 0 else (r.stdout + r.stderr).strip()[-200:]))
     return 1 if conflicts else 0
 
 
@@ -2178,6 +2278,9 @@ def main() -> int:
     p.add_argument("name")
     p.add_argument("--from", dest="from_", required=True, help="the export folder")
     p.add_argument("--clear-inbox", action="store_true", help="empty the export's inbox once its lines are filed")
+    p.add_argument("--apply", action="store_true",
+                   help="for unattended sync: also index new pages, copy the log entries and inbox lines written "
+                        "there into log.md here, empty the inbox there, and commit here by name")
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("update", help="check for a newer release of this skill and install it")

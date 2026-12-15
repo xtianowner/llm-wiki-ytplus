@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.20 — 2026-12-15
+
+- `import --apply` for unattended sync: index lines for new pages, log entries and inbox lines written there go into the wiki's `log.md`, one commit by name (exit 3, nothing committed, when `index.md` or `log.md` hold someone else's changes). `export` refuses while log entries there are not imported.
+- `export` with nothing new writes and commits nothing (no log line, no state rewrite); the export carries a `.gitattributes` with `merge=union` for `log.md` and `inbox.md`.
+
 ## 0.1.19 — 2026-12-15
 
 A user wanted to work on a company computer with what the wiki knows about that company and their

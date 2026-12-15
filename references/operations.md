@@ -197,12 +197,21 @@ The wiki stays the one source of truth; the export is generated from it.
 - **`wiki-tool.py import NAME --from DIR`** brings back pages edited or added there, leaves a page
   changed on both sides for you to merge, and prints the inbox. File each inbox line into the right
   page (preferences into the preferences page), commit by name, run with `--clear-inbox`, then export again.
-  `export` refuses while edits there are not imported.
+  `export` refuses while edits or log entries there are not imported.
+- **Unattended sync** (a timer on a machine that holds both clones): pull the export, run
+  `import NAME --from DIR --apply`, push the wiki, `export NAME --to DIR`, push the export. `--apply`
+  also adds index lines for pages made there, copies the log entries written there into the wiki's
+  `log.md` (title prefixed with the export name), copies the inbox lines into one `inbox` log entry
+  and empties the inbox, then commits by name. Fold those inbox lines into the right pages later; they
+  are in the log, not lost. If `index.md` or `log.md` held someone else's changes it writes but does
+  not commit (exit 3). An export with nothing new writes nothing and commits nothing; `log.md` and
+  `inbox.md` merge by union, so two pushes that cross keep both sides' lines.
 - **On the other machine, `scripts/station.py setup --root ~/.NAME.noindex --repo URL --name NAME`**
   keeps everything under one folder: the clone, the agent tools' config and session history
   (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), shell and REPL history, the tmux setup, its own repository key.
   `bin/sj` (over SSH: `ssh -t host ~/.NAME.noindex/bin/sj`) opens tmux with all of it set. Give the
-  repository only that key; revoking it on the server cuts the machine off without touching it.
+  repository only that station's access: an HTTPS token limited to that one repository
+  (`--token-stdin`) or an SSH key; revoking it on the server cuts the machine off without touching it.
   `station.py uninstall` stops the session, deletes the folder, then searches every file changed since
   setup for the canary written into the agents' instructions and for lines of the export, and lists
   what it found. "clean" is the evidence to report.

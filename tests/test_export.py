@@ -170,6 +170,63 @@ class ExportTest(unittest.TestCase):
         self.assertIn("export work:", log)
         self.assertNotIn("wiki", log)                # the message does not name the source
 
+    def git(self, where, *a):
+        return subprocess.run(["git", "-C", str(where), *a], capture_output=True, text=True, env=GIT_ENV)
+
+    def test_apply_carries_everything_and_commits(self):
+        self.git(self.wiki, "init", "-q")
+        self.git(self.wiki, "add", "-A")
+        self.git(self.wiki, "commit", "-q", "-m", "start")
+        self.out.mkdir()
+        self.git(self.out, "init", "-q")
+        self.assertEqual(self.export()[0], 0)
+        self.assertIn("merge=union", (self.out / ".gitattributes").read_text(encoding="utf-8"))
+        n = len(self.git(self.out, "log", "--format=%s").stdout.splitlines())
+        rc, out = self.export()                      # nothing changed: no new commit, no new log line
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(n, len(self.git(self.out, "log", "--format=%s").stdout.splitlines()))
+        there = self.out / "concepts" / "case-rules.md"
+        there.write_text(there.read_text(encoding="utf-8") + "\n新规则：先看卷宗。\n", encoding="utf-8")
+        page(self.out / "concepts" / "new-case.md", "新案", "新建的页。", "work")
+        with (self.out / "log.md").open("a", encoding="utf-8") as fh:
+            fh.write("\n## [2026-12-16] update | 办案规则加一条\n- 先看卷宗\n")
+        with (self.out / "inbox.md").open("a", encoding="utf-8") as fh:
+            fh.write("- 12-16 少说「关键」\n")
+        self.git(self.out, "add", "-A")              # what the other machine commits and pushes
+        self.git(self.out, "commit", "-q", "-m", "there")
+        self.assertEqual(self.export()[0], 1)        # edits there not brought back yet
+        rc, out = run(self.wiki, "import", "work", "--from", str(self.out), "--apply")
+        self.assertEqual(rc, 0, out)
+        log = (self.wiki / "log.md").read_text(encoding="utf-8")
+        self.assertIn("update | work: 办案规则加一条", log)
+        self.assertIn("inbox | work:", log)
+        self.assertIn("少说「关键」", log)
+        self.assertIn("[[new-case]]", (self.wiki / "index.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.git(self.wiki, "status", "--porcelain").stdout.strip(), "")
+        self.assertIn("import work:", self.git(self.wiki, "log", "-1", "--format=%s").stdout)
+        self.assertNotIn("少说", (self.out / "inbox.md").read_text(encoding="utf-8"))
+        rc, out = run(self.wiki, "import", "work", "--from", str(self.out), "--apply")   # carried once only
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.wiki / "log.md").read_text(encoding="utf-8").count("办案规则加一条"), 1)
+        rc, out = self.export()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.git(self.out, "status", "--porcelain").stdout.strip(), "")
+        with (self.out / "log.md").open("a", encoding="utf-8") as fh:
+            fh.write("\n## [2026-12-16] query | 只写了日志\n")
+        self.assertEqual(self.export()[0], 1)        # a log entry alone also holds an export back
+
+    def test_apply_leaves_someone_elses_index_alone(self):
+        self.git(self.wiki, "init", "-q")
+        self.git(self.wiki, "add", "-A")
+        self.git(self.wiki, "commit", "-q", "-m", "start")
+        self.assertEqual(self.export()[0], 0)
+        page(self.out / "concepts" / "new-case.md", "新案", "新建的页。", "work")
+        idx = self.wiki / "index.md"
+        idx.write_text(idx.read_text(encoding="utf-8") + "\n- 别人没提交的一行\n", encoding="utf-8")
+        rc, out = run(self.wiki, "import", "work", "--from", str(self.out), "--apply")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("not committed", out)
+
 
 if __name__ == "__main__":
     unittest.main()
