@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.17
+version: 0.1.18
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -83,6 +83,13 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
   two pages disagree and one is newer and dated → the newer wins, fix the older (not a question for the
   user); dispute (two sources, no decision yet) → one line `contested: A says … (source); B says … (source)`,
   `contested: true`, ask the user; once decided, delete the losing claim.
+- **The wiki is the one source of truth.** Everything else the user keeps (chats, calendar, a cloud doc
+  store, other tools' memories, each machine's copy) is a source when it says what the wiki lacks, and a
+  copy when the wiki writes to it. They disagree → compare when each was said or changed (the source's
+  own time, in SCHEMA `timezone`), not when it was filed: the other place is newer → file it into the
+  wiki, then fix the other places from the wiki; older → fix it from the wiki. Same day, no time of
+  day → look in the original; still unclear → `contested`, ask. Text others edit (a shared team doc)
+  is compared the same way but not rewritten for them. Every fact carries the date it was said.
 - **Categories come only from the user.** Never infer or propose one. The user asking to track a
   new kind of thing *is* the yes: add it, then report its fields. Unclear whether they want a
   category or just a note on a page → ask. `new` refuses undeclared categories.

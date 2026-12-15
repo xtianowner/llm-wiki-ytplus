@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.18 — 2026-12-15
+
+Found on a wiki written from two machines: one ran on US Eastern time, the other on Shanghai time,
+so the same edit could be dated a day apart, and "which record is newer" could not be told. The user
+then asked that the wiki be the one source of truth over chats, calendar and a cloud doc store, with
+conflicts settled by time.
+
+- **`timezone` in SCHEMA.md** (an IANA name such as `Asia/Shanghai`, or a UTC offset such as `UTC+8`):
+  the tool takes the current UTC time and converts it, so the dates it writes (`created`, `updated`,
+  log entries) and its day counts follow the wiki, not the machine's clock zone. Common zones without
+  daylight saving work even where Python has no time zone database (Windows without `tzdata`). Empty
+  keeps the old behaviour; an unknown name is reported and the machine's date is used.
+- **The wiki is the one source of truth** (SKILL.md core rules, `operations.md`): other places are
+  sources when they say something new and copies when the wiki writes to them; a disagreement is
+  settled by when each thing was said or changed, not when it was filed.
+- `check` no longer lists a stale `@verified` date on a `retired` or `archived` record: it will never
+  be verified again. (The sample wiki's retired `us03` had started failing the clean-sample test.)
+
 ## 0.1.17 — 2026-12-13
 
 - 0.1.16 shipped with the tool still reporting 0.1.15, so a fresh install was told at once that it

@@ -86,7 +86,9 @@ the commit message and one log line say `renew_at old → new, user in chat`. No
 - **Knowledge pages hold the current conclusion.** For new material decide which case it is:
   - *supplement* — merge into the text, no old version kept;
   - *supersede* — a newer source clearly replaces the claim: rewrite to the new conclusion; the
-    old claim stays in git (commit message names the source);
+    old claim stays in git (commit message names the source). Newer means said or changed later (the
+    source's own time, in SCHEMA `timezone`), not filed later: yesterday evening's chat beats a
+    recording of yesterday afternoon filed this morning;
   - *dispute* — two credible sources disagree and you cannot decide: this is the contradiction the
     gist says to flag. Keep both on one line, each with its source, set `contested: true`, ask the
     user (and put it wherever the user looks for open questions). Once decided, delete the losing

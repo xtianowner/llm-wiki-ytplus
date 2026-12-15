@@ -28,6 +28,7 @@ not apply rather than leaving them empty.
 | `verified_stale_days` | 90 | `@verified` dates older than this are listed |
 | `page_max_lines` | 200 | split pages longer than this |
 | `required` | title, type, created, updated | frontmatter keys every page needs |
+| `timezone` | machine's local date | the user's IANA time zone (`Asia/Shanghai`): every date the tool writes and every day count uses it, so machines in different zones date an edit alike and "which record is newer" stays decidable |
 | `secrets_policy` | `block` | `warn` = the user explicitly allows secrets in this (private) wiki: `check` lists them, hooks let them through |
 | `plain_fields` | — | fields the user explicitly allowed in plaintext (exempt from `@mask`/`@ref`) |
 | `leak_patterns` | — | extra regexes to treat as leaks (e.g. national ID, local phone format) |

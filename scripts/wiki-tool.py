@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.17"
+TOOL_VERSION = "0.1.18"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -73,6 +73,11 @@ DEFAULTS = {
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
     "secrets_policy": "block",
+    # the user's time zone (IANA name, e.g. Asia/Shanghai): dates the tool writes (created, updated, log
+    # entries) and every "how many days ago" count use it, not the clock of whichever machine runs the
+    # tool. Two machines in different zones would otherwise date the same edit a day apart, and "which
+    # record is newer" could no longer be told. Empty = the machine's local date.
+    "timezone": "",
     "required": ["title", "type", "created", "updated"],
     "plain_fields": [],
     "leak_patterns": [],
@@ -599,7 +604,49 @@ def subtypes(wiki: Path) -> dict:
     return out
 
 
+WIKI_TZ = None   # set from SCHEMA.md `timezone` in main()
+
+
+# Zones without daylight saving, as fixed offsets from UTC: used when the machine has no time zone
+# database (Windows Python without the tzdata package), so the most common settings still work.
+FIXED_ZONES = {"utc": 0, "etc/utc": 0, "gmt": 0, "asia/shanghai": 480, "asia/chongqing": 480,
+               "asia/hong_kong": 480, "asia/macau": 480, "asia/taipei": 480, "asia/singapore": 480,
+               "asia/kuala_lumpur": 480, "asia/manila": 480, "asia/tokyo": 540, "asia/seoul": 540,
+               "asia/kolkata": 330, "asia/dubai": 240, "asia/bangkok": 420, "asia/jakarta": 420}
+
+
+def parse_timezone(name: str):
+    """IANA name (Asia/Shanghai) or a UTC offset (UTC+8, +08:00); None when unknown.
+    Dates are always the current UTC instant converted to this zone, never the machine's clock zone."""
+    m = re.fullmatch(r"(?:utc|gmt)?\s*([+-])(\d{1,2})(?::?(\d{2}))?", name.strip().lower())
+    if m:
+        minutes = int(m.group(2)) * 60 + int(m.group(3) or 0)
+        return dt.timezone(dt.timedelta(minutes=minutes if m.group(1) == "+" else -minutes)) if minutes <= 14 * 60 else None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name.strip())
+    except Exception:
+        off = FIXED_ZONES.get(name.strip().lower())
+        return dt.timezone(dt.timedelta(minutes=off)) if off is not None else None
+
+
+def set_timezone(name) -> str | None:
+    """Use the wiki's time zone for today(); returns a warning when the name is unknown."""
+    global WIKI_TZ
+    WIKI_TZ = None
+    name = str(name or "").strip()
+    if not name:
+        return None
+    WIKI_TZ = parse_timezone(name)
+    if WIKI_TZ is None:
+        return (f"SCHEMA.md timezone {name!r} is not a known time zone (use an IANA name such as Asia/Shanghai, "
+                f"or an offset such as UTC+8); using the machine's local date")
+    return None
+
+
 def today() -> dt.date:
+    if WIKI_TZ is not None:
+        return dt.datetime.now(dt.timezone.utc).astimezone(WIKI_TZ).date()
     return dt.date.today()
 
 
@@ -869,8 +916,8 @@ def cmd_check(wiki: Path, args) -> int:
                     add("error", "LEAK", f"{rel(p)} field `{field}` should be masked (e.g. 138****1234): {sval[:4]}…")
                 if "ref" in flags and not re.match(r"^[A-Za-z0-9][\w+.-]*:\S", sval):  # 1password:… starts with a digit
                     add("error", "LEAK", f"{rel(p)} field `{field}` should hold a pointer like env:NAME, not a value: {sval[:4]}…")
-                if "verified" in flags:
-                    d = as_date(sval)
+                if "verified" in flags and str(fm.get("status", "")).strip().lower() not in ("retired", "archived"):
+                    d = as_date(sval)   # a retired record is never verified again; its old date is not a to-do
                     if d and (today() - d).days > s["verified_stale_days"]:
                         add("warn", "stale", f"{rel(p)} `{field}` last verified {d} (> {s['verified_stale_days']} days)")
         elif sub and sub not in tpl_fields:
@@ -1748,6 +1795,10 @@ def main() -> int:
 
     args = ap.parse_args()
     wiki = find_wiki(args.wiki)
+    if (wiki / "SCHEMA.md").exists():
+        warn = set_timezone(load_settings(wiki).get("timezone"))
+        if warn:
+            print(warn, file=sys.stderr)
     if args.cmd not in ("init", "hook", "where", "update") and not wiki.exists():
         print(f"wiki folder not found: {wiki}", file=sys.stderr)
         return 2

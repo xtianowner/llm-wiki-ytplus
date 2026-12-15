@@ -43,6 +43,14 @@ VPS_TEMPLATE = textwrap.dedent("""\
     """)
 
 
+def load_tool():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("wiki_tool", TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def run(wiki, *args, cwd=None):
     # cwd outside the real home: `check` reads the instruction files above the working folder
     p = subprocess.run([sys.executable, str(TOOL), "--wiki", str(wiki), *args],
@@ -120,6 +128,31 @@ class WikiToolTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)            # refuses to overwrite
 
     # --- new ------------------------------------------------------------------------------
+    def test_timezone_dates_follow_the_wiki_not_the_machine(self):
+        from zoneinfo import ZoneInfo
+        schema = self.wiki / "SCHEMA.md"
+        for zone in ("Etc/GMT-14", "Etc/GMT+12"):   # 26 hours apart: one of them is never the machine's date
+            text = schema.read_text(encoding="utf-8")
+            text = "\n".join(l for l in text.splitlines() if not l.startswith("timezone:")) + "\n"
+            schema.write_text(text.replace("---\n", f"---\ntimezone: {zone}\n", 1), encoding="utf-8")
+            name = "tz-" + zone.replace("/", "-").replace("+", "p").lower()
+            rc, out = run(self.wiki, "new", "concept", name, "--summary", "时区")
+            self.assertEqual(rc, 0, out)
+            want = dt.datetime.now(ZoneInfo(zone)).date().isoformat()
+            page = (self.wiki / "concepts" / f"{name}.md").read_text(encoding="utf-8")
+            self.assertIn(f"created: {want}", page)
+            self.assertIn(f"## [{want}] create | concepts/{name}", (self.wiki / "log.md").read_text(encoding="utf-8"))
+        tool = load_tool()
+        for name, minutes in (("UTC+8", 480), ("+05:30", 330), ("utc-3", -180), ("Asia/Shanghai", 480)):
+            self.assertEqual(tool.parse_timezone(name).utcoffset(dt.datetime(2026, 12, 15)),
+                             dt.timedelta(minutes=minutes), name)
+        self.assertIsNone(tool.parse_timezone("UTC+15"))
+        self.assertIsNone(tool.parse_timezone("Mars/Olympus"))
+        text = schema.read_text(encoding="utf-8").replace("timezone: Etc/GMT+12", "timezone: Mars/Olympus")
+        schema.write_text(text, encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertIn("not a known time zone", out)
+
     def test_new_from_template_registers_index_and_log(self):
         page = self.make_hk01()
         text = page.read_text(encoding="utf-8")
