@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.23 — 2026-12-16
+
+Found on a station in use: its agents had the preferences page but kept breaking two rules that the
+home machine enforces with hooks, not with words (a form of address, and telling the time in the
+wiki's zone). Hooks stayed on the home machine, so moving the preferences moved only half of them.
+
+- `wiki-tool.py export NAME --to DIR --hooks DIR` carries a folder of agent hooks (`hooks.json` in
+  Claude Code's "hooks" format, `$HOOKS` for the folder they land in, plus the scripts it runs) to
+  `hooks/` in the export, read-only there and through the same term and secret checks as a page.
+  Without `--hooks` the hooks already in the export stay.
+- `station.py setup` and `refresh` (run by `bin/sj` on every start) copy them to
+  `ROOT/claude/hooks/export` and enter them in `ROOT/claude/settings.json`, replacing what an earlier
+  refresh entered; hooks added there by hand stay, and an export without hooks takes them out. They
+  live under the root, so `uninstall` removes them with it.
+
+## 0.1.22 — 2026-12-15
+
+- station: the agents' instructions were written once at setup, so a later change to the preferences page never reached the station. `station.py refresh` rebuilds them from the export, and `bin/sj` runs it after pulling; notes for that machine alone go in `ROOT/local.md` and are appended.
+- station: `ROOT/bin` comes first on PATH, for wrappers of your own; on macOS over SSH, `bin/sj` asks once to unlock the login keychain, where agent tools keep their logins.
+- station: `status` and `setup` name the machine's own `~/.claude/CLAUDE.md` when it is not empty: Claude Code reads it in station sessions under home too.
+
 ## 0.1.21 — 2026-12-15
 
 - An unattended export with nothing new no longer commits a fresh `.export.json` every run (the list of carried log entries was written in two different orders), and `import --apply` leaves `.export.json` alone when it carried no log entry.

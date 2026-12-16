@@ -16,6 +16,13 @@ Stdlib only, Python 3.8+. macOS and Linux (bash + tmux); on Windows use WSL.
     station.py uninstall --root ~/.work.noindex [--yes]
     station.py verify --since ISO-TIME --token TOKEN [--root DIR] [--lines FILE]
     station.py status --root ~/.work.noindex
+    station.py refresh --root ~/.work.noindex       # bin/sj runs it: instructions follow the export
+
+`bin/sj` pulls the export and rebuilds the agents' instructions from it on every start, so a change to
+the preferences page reaches the next session; notes for this machine alone go in `ROOT/local.md` and
+are appended. Agent hooks the export carries (`hooks/`, from `wiki-tool.py export --hooks`) are copied
+to `ROOT/claude/hooks/export` and entered in Claude Code's settings there, kept up to date the same way.
+Put wrappers of your own in `ROOT/bin`: it comes first on PATH.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -77,9 +85,17 @@ LAUNCHER = """#!/bin/bash
 # Open the station: a tmux session whose agents read only this export and keep their history here.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAME="$(cat "$ROOT/state/name")"
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$ROOT/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 {exports}
+# macOS: over SSH the login keychain is locked, and agent tools keep their logins there. Ask once.
+KC="$HOME/Library/Keychains/login.keychain-db"
+if [ "$(uname)" = Darwin ] && [ -n "$SSH_CONNECTION" ] && [ -f "$KC" ] && ! security show-keychain-info "$KC" >/dev/null 2>&1; then
+  echo "agent logins are in the login keychain: type this Mac's login password to unlock it (not stored)"
+  security unlock-keychain "$KC" || echo "(still locked: logins kept in the keychain will fail)"
+fi
 git -C "$WIKI_PATH" pull -q --ff-only >/dev/null 2>&1 || echo "(wiki not updated: offline or diverged)"
+python3 "$ROOT/claude/skills/llm-wiki-ytplus/scripts/station.py" refresh --root "$ROOT" >/dev/null 2>&1 \\
+  || echo "(agent instructions not rebuilt from the export)"
 exec tmux -L "$NAME" -f "$ROOT/tmux.conf" new-session -A -s "$NAME" -c "{start}"
 """
 
@@ -121,14 +137,87 @@ def write_launcher(root: Path, name: str, start: Path) -> None:
     (root / "tmux.conf").write_text("\n".join(conf) + "\n", encoding="utf-8")
 
 
+LOCAL_NOTES = "local.md"
+
+
 def pointer_text(root: Path, token: str) -> str:
+    """What the agents read: the canary, the pointer built from the export (preferences included), then
+    ROOT/local.md, notes for this machine alone."""
     tool = SKILL_DIR / "scripts" / "wiki-tool.py"
     env = {**os.environ, **station_env(root, "x")}
     r = run(sys.executable, tool, "--wiki", root / "wiki", "register", "--print", env=env)
     if r.returncode != 0:
         raise SystemExit(f"could not build the wiki pointer: {r.stdout}{r.stderr}")
+    local = root / LOCAL_NOTES
+    notes = local.read_text(encoding="utf-8").strip() if local.is_file() else ""
     return (f"<!-- station canary {token}: written by station.py; `station.py uninstall` removes this folder -->\n\n"
-            + r.stdout.strip() + "\n")
+            + r.stdout.strip() + "\n" + ("\n\n" + notes + "\n" if notes else ""))
+
+
+def write_instructions(root: Path, token: str) -> list:
+    """Write the instructions for Claude Code and Codex; return the files that changed."""
+    text, changed = pointer_text(root, token), []
+    for f in (root / "claude" / "CLAUDE.md", root / "codex" / "AGENTS.md"):
+        if not f.is_file() or f.read_text(encoding="utf-8") != text:
+            f.write_text(text, encoding="utf-8")
+            changed.append(f)
+    return changed
+
+
+def install_hooks(root: Path) -> list:
+    """Copy the export's agent hooks (`wiki/hooks/`: hooks.json + scripts) to ROOT/claude/hooks/export and
+    enter them in ROOT/claude/settings.json, replacing what an earlier refresh entered; hooks you added
+    there by hand stay. No hooks in the export: the ones entered before are taken out. Returns what changed."""
+    src, dest = root / "wiki" / "hooks", root / "claude" / "hooks" / "export"
+    spec = {}
+    if (src / "hooks.json").is_file():
+        spec = json.loads((src / "hooks.json").read_text(encoding="utf-8"))
+        spec = spec.get("hooks", spec)
+    changed = []
+    files = {f.relative_to(src): f.read_bytes() for f in src.rglob("*") if f.is_file()} if spec else {}
+    have = {f.relative_to(dest): f.read_bytes() for f in dest.rglob("*") if f.is_file()} if dest.is_dir() else {}
+    if files != have:
+        shutil.rmtree(dest, ignore_errors=True)
+        for rel, data in files.items():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dest / rel).write_bytes(data)
+            if data.startswith(b"#!"):
+                (dest / rel).chmod(0o755)
+        changed.append(dest)
+    sf = root / "claude" / "settings.json"
+    settings = json.loads(sf.read_text(encoding="utf-8")) if sf.is_file() else {}
+    before = json.dumps(settings, sort_keys=True)
+    ours = str(dest) + "/"
+    hooks = settings.get("hooks", {})
+    for event in list(hooks):
+        hooks[event] = [g for g in hooks[event]
+                        if not any(ours in str(h.get("command", "")) for h in g.get("hooks", []))]
+    quoted = shlex.quote(str(dest))
+    for event, groups in spec.items():
+        for g in groups:
+            g = json.loads(json.dumps(g))
+            for h in g.get("hooks", []):
+                if "command" in h:
+                    h["command"] = h["command"].replace("$HOOKS", quoted)
+            hooks.setdefault(event, []).append(g)
+    hooks = {e: gs for e, gs in hooks.items() if gs}
+    if hooks:
+        settings["hooks"] = hooks
+    else:
+        settings.pop("hooks", None)
+    if json.dumps(settings, sort_keys=True) != before:
+        sf.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        changed.append(sf)
+    return changed
+
+
+def also_read(root: Path) -> list:
+    """Instruction files of the machine's own that a station session reads too: Claude Code reads
+    `.claude/CLAUDE.md` and `CLAUDE.md` in every folder above the working folder, home included, so with
+    CLAUDE_CONFIG_DIR pointing into the station it still reads ~/.claude/CLAUDE.md."""
+    home = Path.home()
+    return [str(f) for f in (home / ".claude" / "CLAUDE.md", home / "CLAUDE.md")
+            if f.is_file() and f.stat().st_size and root not in f.resolve().parents]
 
 
 def install_skill(root: Path) -> list:
@@ -182,9 +271,8 @@ def cmd_setup(args) -> int:
         run("git", "-C", root / "wiki", "config", "user.name", f"station-{args.name}", env=env)
         run("git", "-C", root / "wiki", "config", "user.email", f"station-{args.name}@localhost", env=env)
     if (root / "wiki" / "SCHEMA.md").exists():
-        text = pointer_text(root, token)
-        (root / "claude" / "CLAUDE.md").write_text(text, encoding="utf-8")
-        (root / "codex" / "AGENTS.md").write_text(text, encoding="utf-8")
+        write_instructions(root, token)
+        install_hooks(root)
         for line in install_skill(root):
             print("skill " + line)
     write_zdotdir(root)
@@ -200,6 +288,9 @@ def cmd_setup(args) -> int:
           f"ssh -t <host> {root / 'bin' / 'sj'})\n"
           + (f"  public key for the export repository: {key.read_text(encoding='utf-8').strip()}\n" if key.exists() else "")
           + f"  canary: {token}")
+    for f in also_read(root):
+        print(f"note: sessions started under home also read {f}; rules there apply on top of the station's",
+              file=sys.stderr)
     return 0
 
 
@@ -314,6 +405,20 @@ def cmd_uninstall(args) -> int:
     return 0
 
 
+def cmd_refresh(args) -> int:
+    root = Path(args.root).expanduser().resolve()
+    fpf = root / FOOTPRINT
+    if not fpf.is_file():
+        print(f"no {FOOTPRINT} in {root}; not a station", file=sys.stderr)
+        return 2
+    if not (root / "wiki" / "SCHEMA.md").exists():
+        print(f"no export at {root / 'wiki'}", file=sys.stderr)
+        return 1
+    changed = write_instructions(root, json.loads(fpf.read_text(encoding="utf-8"))["token"]) + install_hooks(root)
+    print("rebuilt " + ", ".join(str(f) for f in changed) if changed else "instructions and hooks up to date")
+    return 0
+
+
 def cmd_verify(args) -> int:
     since = dt.datetime.fromisoformat(args.since).timestamp()
     lines = Path(args.lines).read_text(encoding="utf-8").splitlines() if args.lines else []
@@ -330,7 +435,8 @@ def cmd_status(args) -> int:
         return 1
     fp = json.loads(fpf.read_text(encoding="utf-8"))
     size = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
-    print(json.dumps({**fp, "size_mb": round(size / 1e6, 1)}, indent=2, ensure_ascii=False))
+    print(json.dumps({**fp, "size_mb": round(size / 1e6, 1), "also_read_by_sessions": also_read(root)},
+                     indent=2, ensure_ascii=False))
     return 0
 
 
@@ -360,6 +466,9 @@ def main() -> int:
     p = sub.add_parser("status")
     p.add_argument("--root", required=True)
     p.set_defaults(func=cmd_status)
+    p = sub.add_parser("refresh", help="rebuild the agents' instructions and hooks from the export and ROOT/local.md")
+    p.add_argument("--root", required=True)
+    p.set_defaults(func=cmd_refresh)
     args = ap.parse_args()
     return args.func(args)
 

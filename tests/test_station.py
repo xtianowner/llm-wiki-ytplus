@@ -66,6 +66,62 @@ class StationTest(unittest.TestCase):
         self.assertFalse((self.home / ".claude").exists())
         self.assertIn("canary: stn-", out)
 
+    def test_refresh_follows_the_export_and_keeps_local_notes(self):
+        self.setup_station()
+        claude = self.root / "claude" / "CLAUDE.md"
+        token = claude.read_text(encoding="utf-8").split("station canary ", 1)[1].split(":", 1)[0]
+        (self.root / "local.md").write_text("## 本机\n\n这台机器只做执行案件。\n", encoding="utf-8")
+        rc, out = self.station("refresh", "--root", str(self.root))
+        self.assertEqual(rc, 0, out)
+        for f in (claude, self.root / "codex" / "AGENTS.md"):
+            text = f.read_text(encoding="utf-8")
+            self.assertIn(token, text)
+            self.assertIn(str(self.root / "wiki"), text)
+            self.assertTrue(text.rstrip().endswith("这台机器只做执行案件。"))
+        rc, out = self.station("refresh", "--root", str(self.root))
+        self.assertIn("up to date", out)
+        sj = (self.root / "bin" / "sj").read_text(encoding="utf-8")
+        self.assertIn("station.py\" refresh --root", sj)
+        self.assertLess(sj.index("git -C"), sj.index("refresh --root"))
+
+    def test_refresh_installs_the_exports_hooks_and_keeps_hand_added_ones(self):
+        hooks = Path(self.tmp.name) / "hooks"
+        hooks.mkdir()
+        (hooks / "hooks.json").write_text('{"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", '
+                                          '"command": "python3 $HOOKS/guard.py"}]}]}', encoding="utf-8")
+        (hooks / "guard.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        wiki = Path(self.tmp.name) / "wiki"
+        rc, out = run(wiki, "export", "work", "--to", str(self.repo), "--hooks", str(hooks))
+        self.assertEqual(rc, 0, out)
+        self.setup_station()
+        dest = self.root / "claude" / "hooks" / "export"
+        sf = self.root / "claude" / "settings.json"
+        import json
+        cmd = json.loads(sf.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(cmd, f"python3 {dest}/guard.py")
+        self.assertTrue(os.access(dest / "guard.py", os.X_OK))
+        settings = json.loads(sf.read_text(encoding="utf-8"))   # one added by hand on that machine
+        settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "mine.sh"}]}]
+        settings["model"] = "x"
+        sf.write_text(json.dumps(settings), encoding="utf-8")
+        rc, out = self.station("refresh", "--root", str(self.root))
+        self.assertIn("up to date", out)
+        (self.root / "wiki" / "hooks" / "hooks.json").unlink()   # the export stops carrying hooks
+        rc, out = self.station("refresh", "--root", str(self.root))
+        self.assertEqual(rc, 0, out)
+        settings = json.loads(sf.read_text(encoding="utf-8"))
+        self.assertEqual(settings["hooks"], {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]})
+        self.assertEqual(settings["model"], "x")
+        self.assertFalse(dest.exists())
+
+    def test_status_names_the_home_claude_md(self):
+        self.setup_station()
+        (self.home / ".claude").mkdir(exist_ok=True)
+        (self.home / ".claude" / "CLAUDE.md").write_text("old rules\n", encoding="utf-8")
+        rc, out = self.station("status", "--root", str(self.root))
+        self.assertEqual(rc, 0, out)
+        self.assertIn(str(self.home / ".claude" / "CLAUDE.md"), out)
+
     def test_old_footprint_touches_no_keychain(self):
         self.setup_station()
         import json

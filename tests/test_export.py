@@ -117,6 +117,28 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("case-rules.md:", out)
 
+    def test_hooks_go_out_checked_and_stay_without_the_flag(self):
+        hooks = Path(self.tmp.name) / "hooks"
+        hooks.mkdir()
+        (hooks / "hooks.json").write_text('{"Stop": [{"hooks": [{"type": "command", '
+                                          '"command": "python3 $HOOKS/guard.py"}]}]}', encoding="utf-8")
+        (hooks / "guard.py").write_text("print('ok')\n", encoding="utf-8")
+        (hooks / "__pycache__").mkdir()
+        (hooks / "__pycache__" / "x.pyc").write_bytes(b"\0")
+        rc, out = self.export("--hooks", str(hooks))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.out / "hooks" / "guard.py").read_text(encoding="utf-8"), "print('ok')\n")
+        self.assertFalse((self.out / "hooks" / "__pycache__").exists())
+        state = json.loads((self.out / ".export.json").read_text(encoding="utf-8"))
+        self.assertNotIn("hooks/guard.py", state["writable"])
+        rc, out = self.export()                      # no --hooks: what is there stays
+        self.assertEqual(rc, 0, out)
+        self.assertTrue((self.out / "hooks" / "guard.py").is_file())
+        (hooks / "guard.py").write_text("# Acme\n", encoding="utf-8")
+        rc, out = self.export("--hooks", str(hooks))  # an excluded term in a hook: refused like a page
+        self.assertEqual(rc, 1, out)
+        self.assertIn("hooks/guard.py", out)
+
     def test_unknown_export_name(self):
         page(self.wiki / "concepts" / "x.md", "X", "x", "wrok")
         rc, out = run(self.wiki, "check")

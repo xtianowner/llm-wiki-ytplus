@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.21"
+TOOL_VERSION = "0.1.23"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -1651,6 +1651,7 @@ SHARE = "share"
 EXPORT_STATE = ".export.json"
 EXPORT_INBOX = "inbox.md"
 EXPORT_PREFS = "preferences.md"
+EXPORT_HOOKS = "hooks"          # agent hooks carried to a station: `export --hooks DIR`, read-only there
 _EXPORT_TERM_RE = re.compile(r"^\s*[-*]\s*`([^`]+)`\s*(?:(?:→|->)\s*(\S.*?)\s*$|(?:[—–-].*)?$)")
 _LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 _PAREN_RE = re.compile(r"[（(][^（）()]*[）)]")
@@ -1786,9 +1787,32 @@ def export_pages(wiki: Path, name: str) -> tuple:
     return out, {Path(r).stem for r, _ in out} | {Path(EXPORT_PREFS).stem}
 
 
-def build_export(wiki: Path, name: str, terms: list) -> tuple:
+def hook_files(src: Path) -> tuple:
+    """({hooks/rel: text}, problem) from a folder of agent hooks: `hooks.json` (Claude Code's "hooks"
+    settings, `$HOOKS` standing for the folder where a station installs them) and the scripts it runs."""
+    if not (src / "hooks.json").is_file():
+        return {}, f"{src} has no hooks.json"
+    out = {}
+    for f in sorted(src.rglob("*")):
+        rel = f.relative_to(src)
+        if not f.is_file() or any(x.startswith(".") or x == "__pycache__" for x in rel.parts):
+            continue
+        try:
+            out[f"{EXPORT_HOOKS}/{rel.as_posix()}"] = f.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {}, f"{f} is not text; hooks go out as text only"
+    import json
+    try:
+        json.loads(out[f"{EXPORT_HOOKS}/hooks.json"])
+    except ValueError as e:
+        return {}, f"{src / 'hooks.json'} is not valid JSON: {e}"
+    return out, ""
+
+
+def build_export(wiki: Path, name: str, terms: list, extra: dict | None = None) -> tuple:
     """(files {rel: text}, writable [rel], problems [(rel, line, message)]). Nothing is written.
-    Read-only pages lose their links to pages that stay home (the link text, or a placeholder, remains)."""
+    Read-only pages lose their links to pages that stay home (the link text, or a placeholder, remains).
+    `extra` ({rel: text}, the agent hooks) goes out as it is, read-only, through the same checks."""
     s = load_settings(wiki)
     lang = "zh" if str(s.get("language", "")).lower().startswith("zh") else "en"
     tx = EXPORT_TEXT[lang]
@@ -1828,6 +1852,7 @@ def build_export(wiki: Path, name: str, terms: list) -> tuple:
     for key in sorted(groups):
         body += f"\n## {key} <!-- section: {key} -->\n" + "\n".join(sorted(groups[key])) + "\n"
     files["index.md"] = body
+    files.update(extra or {})
     for rel, text in files.items():
         for n, term, snip in _term_hits(text, terms):
             problems.append((rel, n, f"names `{term}`, which must not leave: …{snip}…"))
@@ -1922,7 +1947,15 @@ def cmd_export(wiki: Path, args) -> int:
         print("these pages were changed there and not brought back yet; run `wiki-tool.py import "
               f"{name} --from {out}` first (or --force to overwrite them):\n  " + "\n  ".join(edited), file=sys.stderr)
         return 1
-    files, writable, problems = build_export(wiki, name, decls[name])
+    if args.hooks:
+        extra, why = hook_files(Path(args.hooks).expanduser().resolve())
+        if why:
+            print(f"export {name}: nothing written: {why}", file=sys.stderr)
+            return 1
+    else:   # no --hooks: the hooks the last export carried stay as they were
+        extra = {rel: (out / rel).read_text(encoding="utf-8") for rel in state.get("files", {})
+                 if rel.startswith(EXPORT_HOOKS + "/") and (out / rel).is_file()}
+    files, writable, problems = build_export(wiki, name, decls[name], extra)
     if problems:
         print(f"export {name}: nothing written, {len(problems)} problem(s) to fix in the wiki first:")
         for rel, n, msg in problems:
@@ -2276,6 +2309,8 @@ def main() -> int:
     p.add_argument("--to", required=True, help="the export folder (a git clone: the change is committed there)")
     p.add_argument("--force", action="store_true", help="overwrite pages edited there and not imported yet")
     p.add_argument("--no-commit", action="store_true")
+    p.add_argument("--hooks", help="a folder of agent hooks to carry (hooks.json + scripts; read-only there); "
+                                   "a station installs them. Without it the hooks already in the export stay")
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("import", help="bring edits made in export NAME back into the wiki; prints its inbox")

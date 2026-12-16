@@ -206,6 +206,12 @@ The wiki stays the one source of truth; the export is generated from it.
   are in the log, not lost. If `index.md` or `log.md` held someone else's changes it writes but does
   not commit (exit 3). An export with nothing new writes nothing and commits nothing; `log.md` and
   `inbox.md` merge by union, so two pushes that cross keep both sides' lines.
+- **Rules the home machine enforces with hooks go too.** A preference kept by an agent hook (a check
+  that blocks a reply or a command) is not in the preferences page, and the agents there will not
+  know it is missing. Give `export` the folder of those hooks with `--hooks DIR`: `hooks.json` in
+  Claude Code's "hooks" format with `$HOOKS` for where they land, and the scripts it runs. A station
+  installs them on every start. Corrections an agent tool keeps in its own memory are in the same
+  position: fold the ones about this export's work into the wiki before exporting.
 - **On the other machine, `scripts/station.py setup --root ~/.NAME.noindex --repo URL --name NAME`**
   keeps everything under one folder: the clone, the agent tools' config and session history
   (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), shell and REPL history, the tmux setup, its own repository key.
