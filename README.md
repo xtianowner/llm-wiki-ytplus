@@ -77,7 +77,7 @@ cd llm-wiki-ytplus && python3 install.py      # into every Claude Code / Codex /
 
 Then tell your agent "**start a wiki**". It asks a few questions — which kinds of things to track ("VPS, email accounts, phone numbers"), what is sensitive, whether several machines share it — and writes the rules, field templates and a user guide, then builds a first real page with you.
 
-The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. Setup also offers a private online copy under your own account (a private GitHub repository, or your own git server): a backup, and the way other computers get it. A wiki is never made public. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
+The wiki lives in a folder in your home (`~/wiki-<name>`) and is registered as this computer's default, so any later session finds it. Setup asks you to choose automatic or manual synchronization. Automatic synchronization is recommended: the agent commits and synchronizes each write to the approved private repository and branch. Manual synchronization still commits locally, but asks before pushing. A wiki is never made public. On another computer, tell the AI there: "download my wiki-<name> from GitHub to this computer and make it the default."
 
 When a new version is out, the AI tells you at the start of a conversation that uses the wiki, says what is new and asks whether to update: say yes and it installs; say "not now" and it will not ask again that day.
 

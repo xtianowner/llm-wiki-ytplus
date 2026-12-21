@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOOL_VERSION = "0.1.23"
+TOOL_VERSION = "0.1.24"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -75,6 +75,11 @@ DEFAULTS = {
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
     "secrets_policy": "block",
+    # Filled by the init interview. Automatic sync is the normal agent mode; manual is the opt-out.
+    "sync_mode": "undecided",             # auto | manual | undecided
+    "sync_remote": "",
+    "sync_branch": "",
+    "sync_authorization": "not_granted",  # not_granted | explicit
     # the user's time zone (IANA name, e.g. Asia/Shanghai): dates the tool writes (created, updated, log
     # entries) and every "how many days ago" count use it, not the clock of whichever machine runs the
     # tool. Two machines in different zones would otherwise date the same edit a day apart, and "which
@@ -1556,6 +1561,10 @@ def cmd_init(wiki: Path, args) -> int:
         body = m.group(1) if m else ""
     settings = (f"---\nmanaged_by: {PRODUCT}\nrequires_skill: {TOOL_VERSION}\nlanguage: {lang}\n"
                 f"agent_preferences_page: concepts/{PREFS_PAGE[lang][0]}.md\n"
+                "sync_mode: undecided\n"
+                "sync_remote:\n"
+                "sync_branch:\n"
+                "sync_authorization: not_granted\n"
                 f"created: {date}\nupdated: {date}\n---\n\n")
     (wiki / "SCHEMA.md").write_text(settings + (body or "# Wiki rules\n\nFill in from the init interview.\n"),
                                     encoding="utf-8")
@@ -1609,11 +1618,74 @@ def cmd_where(wiki: Path, args) -> int:
     reg = registered_wiki()
     print(f"registered default: {reg if reg else 'none'}")
     if state == "ok":
+        print_sync_diagnostics(wiki, check_remote=args.check_remote)
         for name, path in agent_files().items():
             print(f"pointer in {name} ({path}): {pointer_state(path, wiki)}")
         for tool, files, copies, total, _ in load_report(Path.cwd()):
             print(f"{tool} in this folder loads {total} lines from {len(files)} file(s); pointer copies: {copies}")
     return 0 if state == "ok" else 2
+
+
+def _git_read(wiki: Path, *args) -> tuple[int, str, str]:
+    """Run a read-only git query for where; never changes refs, files or configuration."""
+    p = subprocess.run(["git", "-C", str(wiki), *args], capture_output=True, text=True)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def print_sync_diagnostics(wiki: Path, check_remote: bool = False) -> None:
+    """Print local evidence for readable, configured and backed-up states."""
+    print("wiki_read: yes")
+    settings = load_settings(wiki)
+    print(f"sync_mode: {settings.get('sync_mode', 'undecided')}")
+    print(f"sync_authorization: {settings.get('sync_authorization', 'not_granted')}")
+    if not (wiki / ".git").exists():
+        print("sync: local-only (not a git repository)")
+        print("write_permission: not tested")
+        print("remote_check: not run (use --check-remote)")
+        return
+    rc, branch, _ = _git_read(wiki, "branch", "--show-current")
+    if rc != 0:
+        rc, head, _ = _git_read(wiki, "rev-parse", "--short", "HEAD")
+        branch = f"detached@{head}" if rc == 0 else "unknown"
+    print(f"branch: {branch or 'detached'}")
+    remote_rc, remote, _ = _git_read(wiki, "remote", "get-url", "origin")
+    upstream_rc, upstream, _ = _git_read(wiki, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    dirty_rc, dirty, _ = _git_read(wiki, "status", "--porcelain")
+    print(f"upstream: {upstream if upstream_rc == 0 else 'none'}")
+    print(f"working_tree: {'dirty' if dirty else 'clean' if dirty_rc == 0 else 'unknown'}")
+    ahead = behind = None
+    if upstream_rc == 0:
+        count_rc, counts, _ = _git_read(wiki, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+        if count_rc == 0:
+            parts = counts.split()
+            if len(parts) == 2 and all(p.isdigit() for p in parts):
+                ahead, behind = int(parts[0]), int(parts[1])
+                print(f"ahead: {ahead}")
+                print(f"behind: {behind}")
+        if ahead is None:
+            print("ahead: unknown")
+            print("behind: unknown")
+    if remote_rc != 0:
+        print("sync: no upstream configured (local commits have no backup target)")
+    elif upstream_rc != 0:
+        print(f"sync: remote configured but branch has no upstream ({remote})")
+    elif ahead is not None and ahead and behind:
+        print("sync: diverged (local and remote both have commits)")
+    elif ahead:
+        print("sync: local commits not backed up")
+    elif behind:
+        print("sync: remote has newer commits; pull before writing")
+    else:
+        print("sync: up to date against the last fetched remote ref")
+    print("write_permission: not tested")
+    if not check_remote:
+        print("remote_check: not run (where is offline; use --check-remote)")
+    elif remote_rc != 0:
+        print("remote_check: skipped (no origin remote)")
+    else:
+        check_rc, _, err = _git_read(wiki, "ls-remote", "--heads", "origin")
+        print(f"remote_check: {'reachable' if check_rc == 0 else 'failed'}"
+              + (f" ({err})" if check_rc != 0 and err else ""))
 
 
 def cmd_register(wiki: Path, args) -> int:
@@ -2290,7 +2362,9 @@ def main() -> int:
                    help="only these line numbers, e.g. the items you are about to list for the user: 19,22,31")
     p.set_defaults(func=cmd_pending)
 
-    p = sub.add_parser("where", help="show which wiki is used and why")
+    p = sub.add_parser("where", help="show which wiki is used and its local sync state")
+    p.add_argument("--check-remote", action="store_true",
+                   help="perform an explicit read-only git ls-remote check; default is offline")
     p.set_defaults(func=cmd_where)
 
     p = sub.add_parser("register", help="make this wiki the default on this machine and point every "

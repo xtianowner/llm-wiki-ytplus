@@ -726,6 +726,55 @@ class WikiToolTest(unittest.TestCase):
         self.assertIn(str(self.wiki.resolve()), out)
         self.assertIn("registered default", out)
 
+    def test_where_reports_readable_wiki_without_an_upstream(self):
+        git(self.wiki, "add", ".")
+        self.assertEqual(git(self.wiki, "commit", "-m", "initial").returncode, 0)
+        rc, out = self.where(self.wiki)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("wiki_read: yes", out)
+        self.assertIn("upstream: none", out)
+        self.assertIn("sync: no upstream configured", out)
+        self.assertIn("remote_check: not run", out)
+
+    def test_init_records_sync_choice_fields_for_the_interview(self):
+        schema = (self.wiki / "SCHEMA.md").read_text(encoding="utf-8")
+        self.assertIn("sync_mode: undecided", schema)
+        self.assertIn("sync_remote:", schema)
+        self.assertIn("sync_branch:", schema)
+        self.assertIn("sync_authorization: not_granted", schema)
+
+    def test_where_reports_local_commits_not_backed_up(self):
+        bare = Path(self.tmp.name) / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], env=GIT_ENV, check=True)
+        git(self.wiki, "add", ".")
+        self.assertEqual(git(self.wiki, "commit", "-m", "initial").returncode, 0)
+        self.assertEqual(git(self.wiki, "remote", "add", "origin", str(bare)).returncode, 0)
+        branch = git(self.wiki, "branch", "--show-current").stdout.strip() or "master"
+        self.assertEqual(git(self.wiki, "push", "-u", "origin", branch).returncode, 0)
+        (self.wiki / "notes.md").write_text("new\n", encoding="utf-8")
+        git(self.wiki, "add", "notes.md")
+        self.assertEqual(git(self.wiki, "commit", "-m", "second").returncode, 0)
+        rc, out = self.where(self.wiki)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ahead: 1", out)
+        self.assertIn("behind: 0", out)
+        self.assertIn("sync: local commits not backed up", out)
+
+    def test_where_remote_check_is_explicit_and_read_only(self):
+        bare = Path(self.tmp.name) / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], env=GIT_ENV, check=True)
+        git(self.wiki, "add", ".")
+        self.assertEqual(git(self.wiki, "commit", "-m", "initial").returncode, 0)
+        self.assertEqual(git(self.wiki, "remote", "add", "origin", str(bare)).returncode, 0)
+        branch = git(self.wiki, "branch", "--show-current").stdout.strip() or "master"
+        self.assertEqual(git(self.wiki, "push", "-u", "origin", branch).returncode, 0)
+        rc, out = self.where(self.wiki)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("remote_check: not run", out)
+        rc, out = run(self.wiki, "where", "--check-remote")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("remote_check: reachable", out)
+
     def test_second_init_keeps_default_and_register_switches(self):
         wiki2 = Path(self.tmp.name) / "wiki2"
         rc, out = run(wiki2, "init")

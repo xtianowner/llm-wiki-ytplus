@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.24 — 2026-12-21
+
+- `where` now reports whether the wiki is readable, whether a branch has an upstream, whether local
+  commits are backed up, and whether the working tree is dirty. It stays offline by default. Add
+  `--check-remote` for an explicit read-only `git ls-remote` check.
+- Initialization records a synchronization choice in `SCHEMA.md`. Automatic synchronization is the
+  recommended full-agent mode. Manual synchronization keeps local commits but asks before pushing.
+  The approved private remote and branch are recorded with the authorization choice.
+- Added tests for an unconfigured wiki, local commits not backed up, and explicit remote diagnostics.
+
 ## 0.1.23 — 2026-12-16
 
 Found on a station in use: its agents had the preferences page but kept breaking two rules that the

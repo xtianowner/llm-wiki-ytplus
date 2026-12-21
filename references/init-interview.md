@@ -16,8 +16,13 @@ they will add more ("details below", "下面补充"), wait for it before buildin
 5. Any existing material to import (spreadsheets, documents, chat exports)? Import one at a time
    with discussion, or in batches? → `raw/`, and "Import mode" in SCHEMA
 6. Who edits this wiki: only you, several agents, several people? → git remote and hooks
-7. Which changes must I ask you about first? → default: see SCHEMA "Ask first"
-8. Which language should the wiki and my replies use?
+7. How should this wiki synchronize after setup? Offer two choices in the user's words: **automatic
+   synchronization** (recommended: the agent commits and synchronizes every write with the approved
+   private repository and branch) or **manual synchronization** (the agent still commits locally, but
+   asks before pushing). Record `sync_mode`, `sync_remote`, `sync_branch` and
+   `sync_authorization: explicit` only for the first choice.
+8. Which changes must I ask you about first? → default: see SCHEMA "Ask first"
+9. Which language should the wiki and my replies use?
 
 ## Building it
 
@@ -36,14 +41,14 @@ python3 <skill>/scripts/wiki-tool.py where     # run from another folder: must p
 folder.
 
 **A local copy and a private online copy.** A wiki that exists on one disk is one accident away
-from gone, so offer the online copy as part of setup, in the user's words ("keep a private backup
-online, so another computer can use it too?"); most say yes. Then: create a **private** repository
-under the user's own account (GitHub, or their own Forgejo / Gitea / GitLab), push, and check two
-things before saying it is online — it arrived (`git ls-remote origin` shows the branch) and it is
-private (`gh repo view --json visibility` says `PRIVATE`, or look at the repository's settings
-page). A wiki is never public: it holds the user's people, accounts and conversations. If the
-account can only make public repositories, stop and say so instead of pushing. If they decline,
-say plainly that the wiki then lives on this computer only, and offer again later.
+from gone, so recommend automatic synchronization to a **private** repository under the user's own
+account. During setup, let the user choose automatic synchronization or manual synchronization. In
+automatic mode, commit and synchronize after each write, after pulling and checking for conflicts. In
+manual mode, keep the local commit but ask before pushing. The approved remote and branch are the
+scope of automatic synchronization. Before saying the online copy is ready, verify that it arrived
+(`git ls-remote origin` shows the branch) and that it is private (`gh repo view --json visibility`
+says `PRIVATE`, or check the repository settings). A wiki is never public. If the account can only
+make public repositories, stop and say so instead of pushing.
 
 Then:
 
@@ -64,6 +69,7 @@ no SSH, push, branch, hook or "credential scan" unless they ask. Five lines, fil
 ```text
 知识库建好了，名字叫 wiki-<name>。
 · 网上：<https://github.com/<user>/wiki-<name>>（私有，只有你能看）
+· 同步：<自动同步 / 手动同步>；首次备份：<已确认 / 未完成>
 · 这台电脑：<C:\Users\<user>\wiki-<name>>，以后在任何对话里我都会自动用它
 · 以后直接跟我说：「记一下……」「查一下……」「把这份文件收进知识库」
 · 换一台电脑：在那台电脑上跟 AI 说「把我 GitHub 上的 wiki-<name> 知识库下载到这台电脑，设成默认知识库」
