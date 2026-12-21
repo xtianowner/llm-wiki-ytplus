@@ -10,6 +10,15 @@ anything internal) and give every machine its own clone. Machines never push to 
 pushing into another machine's working copy couples them, and a dirty working copy there blocks
 everyone. Protect the main branch on the server: no force pushes, no deletion.
 
+## Synchronization choice at setup
+
+Automatic synchronization is the recommended mode for a full agent wiki. Ask once during setup and
+record `sync_mode: auto`, the approved private `sync_remote` and `sync_branch`, and
+`sync_authorization: explicit`. After each write, the agent pulls, checks for conflicts, commits the
+changed files and pushes to that approved target. The user may choose `sync_mode: manual` instead.
+That mode still commits locally and runs checks, but the agent asks before pushing. The initial backup
+must be reported separately from ongoing synchronization.
+
 Two different situations, two different protections:
 
 | Situation | Risk | Protection |

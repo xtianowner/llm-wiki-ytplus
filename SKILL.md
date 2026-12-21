@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.23
+version: 0.1.24
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -107,11 +107,23 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
    changed (a date, a status), fix it in the same edit; one `log.md` entry per change, action one of
    `create update ingest query lint review archive`. `new` writes its entry: pass `--log "<what, from where>"`
    rather than adding a second one.
-3. `check` passes; commit (old → new values and sources in the message) and push if git. Commit only
-   the files you changed, by name (`git add <page> log.md`), never `git add -A` or `.`: another
-   session's unfinished pages would go out under your message. Check `git show --stat HEAD` after.
+3. `check` passes; commit (old → new values and sources in the message). In `sync_mode: auto`, push
+   to the approved remote and branch. In `sync_mode: manual`, keep the local commit and ask before
+   pushing. Commit only the files you changed, by name (`git add <page> log.md`), never `git add -A`
+   or `.`: another session's unfinished pages would go out under your message. Check
+   `git show --stat HEAD` after.
 4. Reply with where it went, user-facing name + path:
    "Records › VPS › hk01, field renew_at (`entities/vps/hk01.md`)".
+
+### Synchronization mode
+
+During initialization, recommend **automatic synchronization** and ask the user to choose it or
+manual synchronization. Record the choice in `SCHEMA.md` as `sync_mode: auto` or `sync_mode: manual`,
+with the approved private `sync_remote`, `sync_branch`, and `sync_authorization: explicit` for auto.
+Automatic mode is the normal full-agent workflow. After each write, pull, re-read, commit only the
+changed files, run the checks, and push to the approved remote and branch. Manual mode still commits
+locally and performs the checks, but asks before pushing. A first backup is never reported as ongoing
+synchronization until the mode and scope are recorded.
 
 Talk in the user's words. Most users are not developers: no git, SSH, branch, push or hook jargon
 unless they use it first; say what they can now do, and what to say next. Setting up a new wiki

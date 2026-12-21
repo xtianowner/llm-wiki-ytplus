@@ -30,6 +30,9 @@ not apply rather than leaving them empty.
 | `required` | title, type, created, updated | frontmatter keys every page needs |
 | `timezone` | machine's local date | the user's IANA time zone (`Asia/Shanghai`): every date the tool writes and every day count uses it, so machines in different zones date an edit alike and "which record is newer" stays decidable |
 | `secrets_policy` | `block` | `warn` = the user explicitly allows secrets in this (private) wiki: `check` lists them, hooks let them through |
+| `sync_mode` | `undecided` during setup | `auto` = the agent commits and synchronizes after writes; `manual` = the agent commits locally and asks before pushing |
+| `sync_remote` / `sync_branch` | — | the approved private remote and branch for `auto` mode |
+| `sync_authorization` | `not_granted` | `explicit` only after the user chooses automatic synchronization during setup |
 | `plain_fields` | — | fields the user explicitly allowed in plaintext (exempt from `@mask`/`@ref`) |
 | `leak_patterns` | — | extra regexes to treat as leaks (e.g. national ID, local phone format) |
 | `leak_exempt_paths` | — | paths the user explicitly allowed to hold plaintext |

@@ -69,4 +69,8 @@ The masked and pointer-only fields of this wiki, and where the real values live 
 
 Where the folder is on this computer and where it is online (a link), in plain words. How to use it
 on another computer: one sentence to say to the AI there ("download my wiki-<name> from GitHub to
-this computer and make it the default"). No git commands here — the AI runs them.
+this computer and make it the default"). State the selected synchronization mode in plain words.
+Automatic synchronization means the agent commits and synchronizes after each write with the approved
+private repository and branch. Manual synchronization means the agent commits locally and asks before
+pushing. Say separately whether the first backup was confirmed and whether ongoing synchronization is
+active. No git commands here — the AI runs them.
