@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.1.26 — 2026-12-25
+
+The gist says a wiki that outgrows its index wants "a naive search script". Until now the skill only
+pointed at one; at 405 pages, 204 index lines and 34 million characters of originals it is included.
+
+- **`wiki-tool.py search "wording" "other wording"`** ranks pages by keyword (BM25), names the line and
+  shows an excerpt. Several wordings in one call are ranked together, because it matches words, not
+  meaning: of 8 questions asked without the page's own words, 3 found the page in the first five with
+  the question alone, all 8 in the first three with a second wording. 0.4 s; pages are indexed on every
+  call, so nothing goes stale.
+- `--raw` searches the originals. Their cache lives in `~/.llm-wiki-ytplus/search/`, outside the wiki,
+  readable by the user only, and follows changed files by itself (10,000 files: 9 s once, then 0.3 s).
+- Standard library only (SQLite). Chinese, Japanese and Korean are matched by pairs of characters.
+- The pointer every session reads now names the command and asks for two wordings before "not there":
+  **run `wiki-tool.py register` once on every machine after updating.**
+- `check` past 500 pages says to use `search`; `missed` lines in `log.md` are the evidence for adding
+  vector search later, not the number of pages.
+
+## 0.1.25 — 2026-12-25
+
+What a check can catch no longer depends on a rule being remembered. In a wiki several sessions write
+to, 14 links pointed at pages that existed only on one machine: `check` passed there, because it reads
+the folder, and every other clone had them broken. Run over the last 649 commits of that wiki, the new
+check refuses 24, each one a real broken link or unlisted page.
+
+- **A commit that would break the wiki for others is refused.** The pre-commit hook now looks at what is
+  being committed, not at the folder: a link to a page that is not in the commit, a page no index lists,
+  a missing required key. It says what to `git add` or fix. Problems that were there before the commit
+  are only counted, so nobody is held up by somebody else's. A commit takes about 0.2 s on 400 pages.
+- **`check` lists pages written over a day ago and never committed** (`uncommitted_hours`, 24), and
+  `where` counts pages in no commit.
+- **The preferences page has a limit in characters** (`preferences_max_chars`, 7,000). It stayed near its
+  80 lines while it grew from 1,821 to 8,951 characters, because every rule carried its own story.
+- **A correction is recorded at once and becomes a rule the second time**, as a check before a skill, and a
+  skill before the page every session loads. In the Harness² paper (arXiv 2610.14224) edits to an agent's
+  setup made without trying them lowered scores (73.4 to 63.2 on code), and removing on-demand skills cost
+  more than removing the always-loaded text (5.3 against 1.5 points).
+- `check` says when a clone has no pre-commit hook or one from an older version. `hook install` replaces
+  a hook this tool wrote without `--force`; somebody else's hook is still left alone. **Run
+  `wiki-tool.py hook install` once in every clone after updating.**
+- `import --apply` returns 3 when its commit is refused; it used to return 0.
+
 ## 0.1.24 — 2026-12-21
 
 - `where` now reports whether the wiki is readable, whether a branch has an upstream, whether local

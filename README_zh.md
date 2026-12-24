@@ -108,7 +108,8 @@ cd llm-wiki-ytplus && python3 install.py      # 装到本机找得到的 Claude 
 
 ## 进阶
 
-- **敏感信息**：`wiki-tool.py hook install` 装一个 git 钩子，也就是每次提交前自动跑的一小段检查脚本，发现明文密钥就拒绝提交。只有你能看的私有库，可以设 `secrets_policy: warn` 允许直接存密钥。详见 [sensitive-data](references/sensitive-data.md)
+- **搜索**：`wiki-tool.py search "一种说法" "另一种说法"` 按关键词找页，最像的排前面；加 `--raw` 搜原件。不用另装东西，中文能直接搜。命令由 AI 去跑，你照常提问就行
+- **敏感信息**：`wiki-tool.py hook install` 装一个 git 钩子，也就是每次提交前自动跑的一小段检查脚本，发现明文密钥、断链、没登记进索引的页就拒绝提交，并说怎么改。只有你能看的私有库，可以设 `secrets_policy: warn` 允许直接存密钥。详见 [sensitive-data](references/sensitive-data.md)
 - **多台机器**：库放进一个中心 git 仓库，每台机器只和它同步，机器之间不直接推。详见 [git-and-remote](references/git-and-remote.md)
 - **我们在它上面分享的东西**：[YXTian-shared](https://github.com/xtianowner/YXTian-shared) 是这套方法长期每天用下来的样子：做法、读书笔记、经验、我们试过值得和知识库一起装的 skill，以及把录音、飞书、对 AI 说过的话收进库的采集脚本。合用的直接拿走
 - **任何原始材料**：录音、聊天导出、你对 AI 说过的话、任何软件导出的文件，由你自己电脑上的 AI 取出来，用同一套办法存进库；一天的材料还可以整理成一页确认过的回顾：[workflows](references/workflows.md)

@@ -108,7 +108,8 @@ A wiki is a plain markdown folder; open it in Obsidian or any editor. See the co
 
 ## More
 
-- **Secrets**: `wiki-tool.py hook install` adds a git hook — a small script git runs before every commit — that rejects plaintext secrets. A private wiki can set `secrets_policy: warn` to store them anyway. See [sensitive-data](references/sensitive-data.md)
+- **Search**: `wiki-tool.py search "words" "other words"` ranks the pages by keyword, `--raw` the originals. Nothing to install, works for Chinese, Japanese and Korean. Your agent runs it; you just ask
+- **Secrets**: `wiki-tool.py hook install` adds a git hook — a small script git runs before every commit — that rejects plaintext secrets, broken links and pages missing from the index, and says how to fix them. A private wiki can set `secrets_policy: warn` to store them anyway. See [sensitive-data](references/sensitive-data.md)
 - **Several machines**: one central git repository, every machine syncs only with it. See [git-and-remote](references/git-and-remote.md)
 - **What we share on top of it**: [YXTian-shared](https://github.com/xtianowner/YXTian-shared) is what this method looks like after long daily use — methods, reading notes, lessons, skills we tested and found worth installing next to a wiki, and the scripts we use to bring in recordings, Feishu and agent conversations. Take what fits
 - **Any source**: recordings, chat exports, what you told your agents, files from any app — your own agent gets them out and files them the same way; and a day of material can become one reviewed page: [workflows](references/workflows.md)

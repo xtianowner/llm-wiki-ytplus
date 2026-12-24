@@ -51,10 +51,17 @@ Hosted services usually do not allow custom server hooks; then install the pre-c
 every clone. A local hook can be skipped with
 `git commit --no-verify` — never do that.
 
-The generated hook is self-contained: it embeds the leak scan and reads `leak_patterns` /
+The pre-commit hook refuses two things: plaintext secrets, and a commit that leaves the wiki broken for
+whoever pulls it (a link to a page that is not in the commit, a page no index lists, a missing required
+key). It judges what is being committed, so a page that exists only in this folder does not hide a broken
+link, and it only counts problems that were there before. When it refuses, do what the line under each
+problem says and commit again. `check` says when a clone has no hook or an old one.
+
+The generated hook is self-contained: it embeds the leak scan and the page check and reads `leak_patterns` /
 `leak_exempt_paths` from the `SCHEMA.md` being committed, so it keeps working on a server where the
-skill is not installed. An existing hook is never overwritten silently: the new one is written
-beside it as `<hook>.llm-wiki-ytplus` unless `--force` (which keeps the old one as `.bak`).
+skill is not installed. `hook install` replaces a hook this tool wrote. Somebody else's hook is never
+overwritten silently: the new one is written beside it as `<hook>.llm-wiki-ytplus` unless `--force`
+(which keeps the old one as `.bak`).
 
 `log.md` is append-only, so two clones appending at the same time would conflict on every
 concurrent write. `init` writes `.gitattributes` with `log.md merge=union`: git then keeps both

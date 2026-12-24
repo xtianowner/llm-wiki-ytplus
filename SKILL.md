@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.24
+version: 0.1.26
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -34,15 +34,18 @@ hand this to the user. `agent_start_pages` lists further pages to open at the st
 must read the pointer once: `register` writes one copy per tool (Claude Code also reads
 `~/.claude/CLAUDE.md` as a project file in sessions under home, so a second copy beside
 `$CLAUDE_CONFIG_DIR` is removed), and `check` reports `[agents]` for a pointer read twice or the same
-paragraph in two loaded files, `[budget]` past 200 lines loaded, 100 in the pointer, 80 on the
-preferences page, 40,000 characters in the pointer plus the start pages (a start page holds what
-stands now, one short item each, linking to the page with the story). `check` knows Claude Code, Codex and Gemini CLI; in any other tool, when you set up,
+paragraph in two loaded files, `[budget]` past 200 lines loaded, 100 in the pointer, 80 (and
+7,000 characters) on the preferences page, 40,000 characters in the pointer plus the start pages (a
+start page holds what stands now, one short item each, linking to the page with the story). `check` knows Claude Code, Codex and Gemini CLI; in any other tool, when you set up,
 register or update, look at what your tool loaded at the start of this session yourself: the pointer
 twice, the same text from two files, or far more than 200 lines → fix it and tell the user.
 **Standing preferences** ("stop and tell me when stuck", tone, what to ask first): one dated line each
-on the preferences page, never a new page; keep it under 80 lines. After editing it, run `register`
-so every tool's copy follows. A wiki without one: create it, set `agent_preferences_page`, `register`.
-Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|check|index|hook|where|register|update|export|import`;
+on the preferences page, never a new page; the rule only, its story stays on the page it happened on.
+A correction is recorded at once on the page it concerns. It becomes a rule the second time the same kind
+of thing goes wrong (at once if money, privacy, permissions or wrong data are at stake): a check first,
+else a skill read on demand, this page last, because every session pays for it.
+After editing it, run `register` so every tool's copy follows. A wiki without one: create it, set `agent_preferences_page`, `register`.
+Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|search|check|index|hook|where|register|update|export|import`;
 its `--help` is the truth when it differs from these docs.
 **First use in a session:** run `wiki-tool.py update --quiet`. It is silent unless a newer release is out
 (looked up at most once a day) or a pointer needed fixing; then tell the user in a sentence or two and
@@ -94,9 +97,10 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
 - **Categories come only from the user.** Never infer or propose one. The user asking to track a
   new kind of thing *is* the yes: add it, then report its fields. Unclear whether they want a
   category or just a note on a page → ask. `new` refuses undeclared categories.
-- **Search when the index is not enough.** `check` says so past 500 pages, or when `log.md` has
-  `lint | missed: …` lines (log one whenever a page existed that your search did not find). Then add
-  search as Karpathy suggests: `operations.md` § Search.
+- **Search when the index does not show it.** `wiki-tool.py search "the user's words" "words the page
+  would use"`: always two or more wordings in one call, it matches words, not meaning. `--raw` searches
+  the originals, when no page has it. Only then say it is not there. A page existed and was still missed
+  → log `lint | missed: <question> → <page>` (`operations.md` § Search).
 
 ## Every write
 

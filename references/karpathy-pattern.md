@@ -19,7 +19,7 @@ a checklist, not a replacement.
 | 7 | Lint, periodically: contradictions, superseded claims, orphans, missing pages, missing cross-references, gaps a web search could fill; suggest questions and sources | mechanical half in `wiki-tool.py check`, semantic half by the agent; plus stale `@verified` dates | kept + extends |
 | 8 | `index.md`: content catalog by category, one line + summary per page; read first | same; sizes follow Hermes `llm-wiki` (split a section past 50 entries, the index past 200) | kept + extends |
 | 9 | `log.md`: chronological, append-only, ingests / queries / lint passes, prefix `## [date] action \| title` for grep | same | kept |
-| 10 | Grow into a search tool (qmd, or a small script) when the index is no longer enough | same | kept |
+| 10 | Grow into a search tool (qmd, or a small script) when the index is no longer enough | the small script is included: `wiki-tool.py search`, keywords only; qmd or another vector search when `missed` lines show words are not enough | kept |
 | 11 | Tips: Obsidian, Web Clipper, images in `raw/assets/`, graph view, Marp, **Dataview over frontmatter**, the wiki is a git repo | same; record fields are exactly the frontmatter Dataview queries | kept |
 | 12 | Why it works: the tedious part is bookkeeping, and LLMs make its cost near zero | same | kept |
 | 13 | The gist is intentionally abstract: structure, formats, tooling depend on your domain; everything is optional | this is one concrete instantiation; every number and default can be overridden in SCHEMA | kept |

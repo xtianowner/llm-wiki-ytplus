@@ -45,7 +45,7 @@ contested: true             # knowledge pages with an open dispute only
   leaves one pointer line; `new` then registers pages there. Querying becomes: root index → the one
   section index you need → the page. Split the fastest-growing sections first (source notes from
   daily recordings, a big record category). A section index past 200 entries: split the category
-  into subfolders or add a search tool (qmd, a small script) as the gist suggests.
+  into subfolders and look things up with `search`.
   `index merge <section>` undoes a split.
 - **Tags** (Hermes `llm-wiki` practice): a page's `tags` come only from the tag table in
   `SCHEMA.md` (heading marked `<!-- tag-taxonomy -->`, one line per tag with its purpose). Need a
@@ -100,13 +100,13 @@ the commit message and one log line say `renew_at old → new, user in chat`. No
 
 ## Query
 
-1. Read `index.md` to find the pages; for large wikis also search the files (or a search tool such
-   as qmd once the index passes a few hundred entries). Field values come from the pages themselves.
+1. Read `index.md` to find the pages; if it does not show them, `wiki-tool.py search`
+   with two or more wordings (§ Search). Field values come from the pages themselves.
 2. Originals stay out of the way. The wiki sits between you and `raw/`: answer from the pages. Go
    to `raw/` only for exact words or a detail a page left out, and then open just the file the
    page's `raw:` line or citation names and read the part you need (search it for the name, read
    those lines) — never load a transcript or a chat export whole, and never grep all of `raw/` into
-   your context. If the pages do not cover it, say so and offer to ingest the original properly.
+   your context; `search --raw` returns a few lines. If the pages do not cover it, say so and offer to ingest the original properly.
 3. Read the relevant pages; answer with the pages you used: "per [[hk01]] and [[jp02]] …". The
    form can be prose, a table, a chart, slides — whatever fits.
 4. **File the answer back when it took real work** — the gist: "a comparison you asked for, an
@@ -124,17 +124,28 @@ the commit message and one log line say `renew_at old → new, user in chat`. No
 ## Search (when the index is not enough)
 
 The gist: the index works "at moderate scale (~100 sources, ~hundreds of pages)"; past that, add
-search. `check` says so past 500 pages (`search_hint_pages`) or when `log.md` has `missed` lines.
-Then, as the gist suggests:
+search, and "a naive search script" will do. That script is here:
 
-1. **qmd** (<https://github.com/tobi/qmd>): a local search engine for markdown, keyword (BM25) and
-   semantic (vector) search with LLM re-ranking, all on the machine. It has a CLI the agent can run
-   and an MCP server the agent can use as a tool. Index the wiki pages only (everything outside
-   `raw/`), the same rule as reading.
-2. Or a small search script the agent writes for this wiki, when installing qmd is not possible.
+```bash
+wiki-tool.py search "what the user said" "words the page would use"   # pages, best first
+wiki-tool.py search --raw "exact words" "a name"                      # the originals in raw/
+```
 
-Write which one in SCHEMA "Local notes" and how to call it, so later sessions use it. Measure before
-and after on a few real questions (found the right page? how much was read into context?).
+- **Give several wordings in one call**: the user's words and the words the wiki itself uses (names,
+  products, the plain term). It matches words, not meaning: "which model hears how someone feels" finds
+  little, "recording tone Gemini" finds the page. Read the page before answering; an excerpt is not a fact.
+- Pages first. `--raw` when the pages do not have it or the exact words matter: it returns the line, so
+  read around that line, not the file. Tell the user when an answer comes from an original only.
+- Pages are indexed afresh on every call, so nothing is out of date. The originals have a cache in
+  `~/.llm-wiki-ytplus/search/`, updated on each search and safe to delete. It holds words from private
+  originals, like the wiki itself: never copy it anywhere else.
+- Python's standard library only. Chinese, Japanese and Korean are matched by pairs of characters.
+
+A page existed and two or three wordings did not find it → log `lint | missed: <the question> → <page>`.
+Those lines are the evidence for going further: a few in a month mean word matching has reached its
+limit. Then consider semantic (vector) search beside this one, for example qmd
+(<https://github.com/tobi/qmd>), measured against `search` on real questions the user asked. Number of
+pages alone is no reason.
 Tools that only show the wiki to a person (Obsidian graph view, Dataview tables, Marp slides) do not
 help the agent find pages; `check` already reports orphans and missing links.
 
@@ -157,7 +168,7 @@ When the user asks, or on a schedule. Log `## [date] lint | N issues`.
   index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages,
   the pointer read twice or past its budget in a tool's always-loaded files, the pointer plus start pages past
   `start_max_chars` (with the longest items named), answers not filed
-  back for 30 days, when to add search, and a weekday that does not match its date ('12-11 周四').
+  back for 30 days, when the index alone is no longer enough, and a weekday that does not match its date ('12-11 周四').
 - Start pages: `wiki-tool.py pending` takes every item there (table row or list item; each clause and
   each part of an enumeration searched on its own) and lists the lines elsewhere that may already settle
   it, dated from git; `NEWER` marks lines written after the item, `WAITS` items worded as waiting on the

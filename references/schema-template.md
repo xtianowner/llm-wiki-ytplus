@@ -19,8 +19,10 @@ not apply rather than leaving them empty.
 | `agent_preferences_page` | the page `init` made | its whole text is copied into every tool's always-loaded instruction file (`register`) |
 | `agent_start_pages` | — | further pages the pointer tells every session to open first |
 | `preferences_max_lines` / `pointer_max_lines` / `loaded_max_lines` | 80 / 100 / 200 | context budgets `check` enforces: the preferences page, the whole pointer, everything one tool loads by itself |
+| `preferences_max_chars` | 7000 | characters on the preferences page; lines alone miss rules that grow stories |
+| `uncommitted_hours` | 24 | a page written longer ago than this and in no commit is listed by `check` |
 | `start_max_chars` | 40000 | characters every session reads before work: the pointer plus `agent_start_pages` (Claude Code warns past 40,000 in one instruction file); lines alone miss one item of thousands of characters |
-| `search_hint_pages` | 500 | past this many pages `check` says to add search (Karpathy: the index works to ~hundreds of pages) |
+| `search_hint_pages` | 500 | past this many pages `check` says to look things up with `search` instead of the index (Karpathy: the index works to ~hundreds of pages) |
 | `index_max_entries` / `section_max_entries` | 200 / 50 | index limits checked by `check` (Hermes `llm-wiki` practice) |
 | `schema_max_lines` | 200 | SCHEMA.md limit (Anthropic: always-loaded files under ~200 lines) |
 | `max_subtypes` | 8 | entity categories above this trigger a warning |

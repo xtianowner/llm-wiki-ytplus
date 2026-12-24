@@ -26,14 +26,16 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import os
 import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-TOOL_VERSION = "0.1.24"
+TOOL_VERSION = "0.1.26"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -59,19 +61,22 @@ DEFAULTS = {
     "contested_days": 30,
     "verified_stale_days": 90,
     "page_max_lines": 200,
+    "uncommitted_hours": 24,       # a page written longer ago than this and still in no commit is listed
     "agent_start_pages": [],
     "pending_markers": [],       # regexes for "waits on the user" on start pages; empty = PENDING_MARKERS     # pages the pointer in CLAUDE.md / AGENTS.md tells every session to read first
     # the page of standing preferences: its whole text is copied into the pointer, so every session has it
     # without opening a file (Karpathy keeps conventions in the always-loaded CLAUDE.md / AGENTS.md)
     "agent_preferences_page": "",
     "preferences_max_lines": 80,   # that page, copied into every session
+    # lines alone miss it: 82 lines once held 8,951 characters, because each rule carried its own story
+    "preferences_max_chars": 7000,
     "pointer_max_lines": 100,      # the whole pointer block, preferences included
     "loaded_max_lines": 200,       # everything one tool loads at the start of a session (Anthropic: ~200)
     # what every session reads before it starts work: the pointer plus the start pages, in characters.
     # Lines alone miss it: a start page under 200 lines can hold one item of several thousand characters.
     # Claude Code warns when one instruction file passes 40,000 characters.
     "start_max_chars": 40000,
-    "search_hint_pages": 500,      # Karpathy: the index alone works up to ~hundreds of pages; then add search
+    "search_hint_pages": 500,      # Karpathy: the index alone works up to ~hundreds of pages; then use search
     # block: plaintext secrets are errors and hooks reject them. warn: the user explicitly allows
     # secrets in this (private) wiki — check lists them as warnings, hooks let them through.
     "secrets_policy": "block",
@@ -448,6 +453,16 @@ def preferences_text(wiki: Path, page: str) -> str:
     return "\n".join(out).strip()
 
 
+def tool_path() -> str:
+    """This script as a pointer names it: the installed copy when there is one, so two copies of the
+    skill on one machine do not keep rewriting each other's pointer."""
+    for base in (".agents", ".claude", ".codex"):
+        p = Path.home() / base / "skills" / "llm-wiki-ytplus" / "scripts" / "wiki-tool.py"
+        if p.exists():
+            return str(p)
+    return str(Path(__file__).resolve())
+
+
 def pointer_block(wiki: Path) -> str:
     s = load_settings(wiki)
     prefs = str(s.get("agent_preferences_page") or "").strip()
@@ -461,10 +476,12 @@ def pointer_block(wiki: Path) -> str:
         "",
         "- Before you answer anything about those (a person, a project, a meeting, what someone said, "
         "what was decided), look it up: read `index.md`, open the pages it points to, and search the "
-        "wiki pages (everything outside `raw/`) for the name. Never say you do not know before you "
-        "have looked.",
-        "- `raw/` holds the originals (transcripts, chat exports, images). Do not read or search it "
-        "wholesale: open only the part a wiki page cites, when you need the exact words.",
+        f"wiki pages (everything outside `raw/`): `python3 {tool_path()} search \"the user's words\" "
+        "\"words the page would use\"`. Never say you do not know before you have searched with at "
+        "least two wordings.",
+        "- `raw/` holds the originals (transcripts, chat exports, images). Do not read it wholesale: open "
+        "only the part a wiki page cites, or, when the pages do not have it or you need the exact words, "
+        "the lines `search --raw` finds.",
     ]
     if start:
         lines.append("- At the start of a task for the user, read: " + ", ".join(f"`{p}`" for p in start) + ".")
@@ -579,6 +596,32 @@ SECTION_INDEX = "_index.md"  # a section's full list after `index split`; lives 
 
 def is_index(p: Path) -> bool:
     return p.name == SECTION_INDEX
+
+
+def page_problems(texts: dict, required) -> list:
+    """What a reader trips over, as (tag, page, detail): a link to no page, a page no index lists, a page
+    without a required key. texts = {path from the wiki root: text} of the pages, templates, section
+    indexes and root documents. `check` runs it on the folder; the pre-commit hook embeds this same code
+    and runs it on what is being committed."""
+    name = lambda f: f.rsplit("/", 1)[-1]
+    stem = lambda f: name(f)[:-3]
+    pages = [f for f in sorted(texts) if "/" in f and not name(f).startswith("_template") and name(f) != SECTION_INDEX]
+    stems = {stem(f) for f in texts if name(f) != SECTION_INDEX}
+    index_text = "\n".join(texts[f] for f in sorted(texts) if f == "index.md" or name(f) == SECTION_INDEX)
+    listed = set(wikilinks(index_text))
+    out = []
+    for f in pages:
+        fm_lines, body = split_frontmatter(texts[f])
+        fm = parse_fm(fm_lines)
+        out += [("frontmatter", f, key) for key in required if not fm.get(key)]
+        out += [("broken", f, link) for link in dict.fromkeys(wikilinks(body)) if link not in stems]
+        if stem(f) not in listed and not re.search(rf"(?<![\w-]){re.escape(stem(f))}(?![\w-])", index_text):
+            out.append(("index", f, ""))
+    return out
+
+
+PROBLEM_TEXT = {"frontmatter": "{0} missing `{1}`", "broken": "{0} -> [[{1}]] does not exist",
+                "index": "{0} is not listed in index.md"}
 
 
 def section_indexes(wiki: Path) -> list:
@@ -851,6 +894,13 @@ def cmd_check(wiki: Path, args) -> int:
         if n > s["preferences_max_lines"]:
             add("warn", "budget", f"{prefs} has {n} lines (> {s['preferences_max_lines']}); it is copied into every "
                                   "session: merge or drop lines")
+        n = len(preferences_text(wiki, prefs)) if prefs else 0
+        if n > s["preferences_max_chars"]:
+            longest = sorted(preferences_text(wiki, prefs).splitlines(), key=len, reverse=True)[:3]
+            add("warn", "budget", f"{prefs} has {n:,} characters (> {s['preferences_max_chars']:,}); it is copied into "
+                                  "every session. Keep the rule, move the story behind it to the page it happened on; "
+                                  "what a script can check belongs in a check. Longest: "
+                                  + "; ".join(f"{l[:24]}… ({len(l)})" for l in longest))
         n = len(pointer_block(wiki).splitlines())
         if n > s["pointer_max_lines"]:
             add("warn", "budget", f"the pointer is {n} lines (> {s['pointer_max_lines']}); shorten the preferences page")
@@ -870,6 +920,18 @@ def cmd_check(wiki: Path, args) -> int:
                                   f"(> {s['start_max_chars']:,}): {parts}. A start page holds what stands now, "
                                   "one short item each, with a link to the page that has the story"
                                   + (f"; longest items: {longest}" if longest else ""))
+
+    waiting = [] if args.leak_only else uncommitted_pages(wiki)
+    old = [(f, h) for f, h in waiting if h >= s["uncommitted_hours"]]
+    if old:
+        add("warn", "uncommitted", f"{len(old)} page(s) here were written over {s['uncommitted_hours']} hours ago and are "
+                                   "in no commit: no other clone has them, there is no backup, and links to them are "
+                                   "broken everywhere else. Read each (another session may have left it), then commit "
+                                   "it by name: " + ", ".join(f for f, _ in old[:8])
+                                   + (f" and {len(old) - 8} more (`git status`)" if len(old) > 8 else ""))
+    if not args.leak_only and hook_state(wiki) != "ok":
+        add("warn", "hook", f"the pre-commit hook of this clone is {hook_state(wiki)}, so a commit that breaks links or "
+                            "leaves a page out goes through; run `wiki-tool.py hook install`")
 
     rel = lambda p: str(p.relative_to(wiki))
     exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
@@ -898,19 +960,20 @@ def cmd_check(wiki: Path, args) -> int:
 
     pages = [p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p) and not is_index(p)]
     templates = [p for d in PAGE_DIRS for p in all_md(wiki, d) if is_template(p)]
-    stems = {p.stem for p in pages + templates} | {Path(n).stem for n in ROOT_DOCS if (wiki / n).exists()}
     subs = subtypes(wiki)
     tpl_fields = {name: parse_template(t) for name, t in subs.items() if t}
     plain = set(s["plain_fields"])
+
+    texts = {p.relative_to(wiki).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+             for p in pages + templates + section_indexes(wiki) + [wiki / n for n in ROOT_DOCS if (wiki / n).exists()]}
+    for tag, page, detail in page_problems(texts, s["required"]):
+        add("error", tag, PROBLEM_TEXT[tag].format(page, detail))
 
     # --- page-level leaks in sensitive fields (needs frontmatter + template)
     for p in pages:
         fm, body, _ = read_page(p)
         parts = p.relative_to(wiki).parts
         sub = parts[1] if parts[0] == ENTITY_DIR and len(parts) > 2 else None
-        for key in s["required"]:
-            if not fm.get(key):
-                add("error", "frontmatter", f"{rel(p)} missing `{key}`")
         if sub and sub in tpl_fields:
             for field, flags in tpl_fields[sub].items():
                 val = fm.get(field)
@@ -963,20 +1026,12 @@ def cmd_check(wiki: Path, args) -> int:
     # --- links, index, orphans
     root_index = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
     subs_idx = section_indexes(wiki)
-    # a page counts as listed when it appears in the root index or in any section index
-    index_text = "\n".join([root_index] + [p.read_text(encoding="utf-8", errors="replace") for p in subs_idx])
-    index_links = set(wikilinks(index_text))
     inbound = {p.stem: 0 for p in pages}
     for p in pages:
         _, body, _ = read_page(p)
         for t in wikilinks(body):
-            if t in stems:
-                if t in inbound and t != p.stem:
-                    inbound[t] += 1
-            else:
-                add("error", "broken", f"{rel(p)} -> [[{t}]] does not exist")
-        if p.stem not in index_links and not re.search(rf"(?<![\w-]){re.escape(p.stem)}(?![\w-])", index_text):
-            add("error", "index", f"{rel(p)} is not listed in index.md")
+            if t in inbound and t != p.stem:
+                inbound[t] += 1
     for name in ROOT_DOCS:
         doc = wiki / name
         if name in ("index.md", "log.md"):
@@ -1009,9 +1064,9 @@ def cmd_check(wiki: Path, args) -> int:
     if len(pages) > s["search_hint_pages"] or misses:
         why = (f"{len(pages)} pages (> {s['search_hint_pages']})" if len(pages) > s["search_hint_pages"]
                else f"{misses} search(es) missed a page that was there (log.md)")
-        add("warn", "search", f"{why}: the index alone is no longer enough. Add search as Karpathy suggests: "
-                              "qmd (https://github.com/tobi/qmd, local keyword + semantic search with re-ranking, "
-                              "CLI and MCP) or a small search script; see references/operations.md § Search")
+        add("warn", "search", f"{why}: the index alone is no longer enough. Look things up with `wiki-tool.py search` "
+                              "(several wordings in one call), not by reading the index; if pages that are there keep "
+                              "being missed, see references/operations.md § Search")
 
     # --- subtypes, budget, schema
     for name, tpl in subs.items():
@@ -1632,6 +1687,20 @@ def _git_read(wiki: Path, *args) -> tuple[int, str, str]:
     return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 
+def uncommitted_pages(wiki: Path) -> list:
+    """[(page, hours since it was written)] for new or changed pages in no commit, longest waiting first."""
+    if not (wiki / ".git").exists():
+        return []
+    p = subprocess.run(["git", "-C", str(wiki), "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames",
+                        "--", *PAGE_DIRS], capture_output=True)
+    out = []
+    for item in p.stdout.decode("utf-8", "replace").split("\0"):
+        f = wiki / item[3:]
+        if item[3:].endswith(".md") and f.is_file():
+            out.append((item[3:], (time.time() - f.stat().st_mtime) / 3600))
+    return sorted(out, key=lambda x: -x[1])
+
+
 def print_sync_diagnostics(wiki: Path, check_remote: bool = False) -> None:
     """Print local evidence for readable, configured and backed-up states."""
     print("wiki_read: yes")
@@ -1652,7 +1721,9 @@ def print_sync_diagnostics(wiki: Path, check_remote: bool = False) -> None:
     upstream_rc, upstream, _ = _git_read(wiki, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     dirty_rc, dirty, _ = _git_read(wiki, "status", "--porcelain")
     print(f"upstream: {upstream if upstream_rc == 0 else 'none'}")
-    print(f"working_tree: {'dirty' if dirty else 'clean' if dirty_rc == 0 else 'unknown'}")
+    waiting = len(uncommitted_pages(wiki)) if dirty else 0
+    print(f"working_tree: {'dirty' if dirty else 'clean' if dirty_rc == 0 else 'unknown'}"
+          + (f" ({waiting} page(s) in no commit yet)" if waiting else ""))
     ahead = behind = None
     if upstream_rc == 0:
         count_rc, counts, _ = _git_read(wiki, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
@@ -2194,8 +2265,8 @@ def _import_apply(wiki, src, state, name, applied, created, entries, notes, seed
     r = subprocess.run(["git", "-C", str(wiki), "commit", "-q", "-m",
                         f"import {name}: {len(applied)} updated, {len(created)} new, {len(entries)} log entr(ies)"
                         + (", inbox" if notes else "")], capture_output=True, text=True)
-    print("  committed here: " + ("yes" if r.returncode == 0 else (r.stdout + r.stderr).strip()[-200:]))
-    return 1 if conflicts else 0
+    print("  committed here: " + ("yes" if r.returncode == 0 else "no\n" + (r.stdout + r.stderr).strip()[-1500:]))
+    return 1 if conflicts else 3 if r.returncode else 0
 
 
 def export_check(wiki: Path) -> list:
@@ -2220,7 +2291,7 @@ def export_check(wiki: Path) -> list:
 # hooks
 
 HOOK_DRIVER = r'''
-import subprocess, sys
+import os, subprocess, sys
 
 def git(*a):
     return subprocess.run(["git", "-c", "core.quotePath=false", *a], capture_output=True, text=True)
@@ -2260,9 +2331,71 @@ def scan(files, read):
                 leaks += 1
     return leaks
 
+def blobs(listing):
+    """{path: text} for `ls-files -s -z` or `ls-tree -r -z` output, read in one `cat-file --batch`."""
+    want = {}
+    for item in listing.split(b"\0"):
+        meta, _, path = item.partition(b"\t")
+        meta = meta.decode().split()
+        path = path.decode("utf-8", "replace")
+        if path.endswith(".md") and (meta[1] == "blob" or meta[2] == "0"):
+            want[path] = meta[2] if meta[1] == "blob" else meta[1]
+    p = subprocess.run(["git", "cat-file", "--batch"], input="\n".join(want.values()).encode() + b"\n", capture_output=True)
+    out, at = {}, 0
+    for path in want:
+        end = p.stdout.index(b"\n", at)
+        size = int(p.stdout[at:end].split()[2])
+        out[path] = p.stdout[end + 1:end + 1 + size].decode("utf-8", "replace")
+        at = end + size + 2
+    return out
+
+def page_check():
+    """Problems this commit adds: links to no page, pages no index lists, missing keys. What was already
+    broken before it is somebody else's and is only counted."""
+    where = [*PAGE_DIRS, *ROOT_DOCS]
+    raw = lambda *a: subprocess.run(["git", *a], capture_output=True).stdout
+    now = blobs(raw("ls-files", "-s", "-z", "--", *where))
+    if "SCHEMA.md" not in now:
+        return 0
+    required = parse_fm(split_frontmatter(now["SCHEMA.md"])[0]).get("required") or REQUIRED
+    found = page_problems(now, required)
+    parents = [r for r in ("HEAD", "MERGE_HEAD") if git("rev-parse", "-q", "--verify", r).returncode == 0]
+    if not parents:
+        return 0   # the first commit of a folder that existed before: `check` lists what is open
+    before = set()
+    for r in parents:
+        before |= set(page_problems(blobs(raw("ls-tree", "-r", "-z", r, "--", *where)), required))
+    new = [x for x in found if x not in before]
+    here = {}
+    for d in PAGE_DIRS:
+        for folder, _, names in os.walk(d):
+            for n in names:
+                here.setdefault(n, os.path.join(folder, n).replace(os.sep, "/"))
+    unstaged = git("diff", "--name-only").stdout.splitlines()
+    for tag, page, detail in new:
+        print(f"[{tag}] " + PROBLEM_TEXT[tag].format(page, detail))
+        if tag == "broken" and detail + ".md" in here and here[detail + ".md"] not in now:
+            print(f"    that page is in this folder but not in the commit: git add {here[detail + '.md']}")
+        elif tag == "broken":
+            print("    write that page, or change the link (a page this commit renames or removes: fix the pages linking to it)")
+        elif tag == "index":
+            lists = [f for f in unstaged if (f == "index.md" or f.endswith("/_index.md")) and os.path.exists(f)]
+            stem = page.rsplit("/", 1)[-1][:-3]
+            ready = [f for f in lists if stem in open(f, encoding="utf-8", errors="replace").read()]
+            print(f"    its line is written but not in the commit: git add {ready[0]}" if ready else
+                  "    add a line for it to index.md, or to the _index.md of its folder if there is one")
+        else:
+            print(f"    add `{detail}:` to the lines between the --- marks at the top of the page")
+    if new:
+        print(f"\nRejected: this commit would leave {len(new)} problem(s) for everyone who pulls it. Fix them and commit again.")
+    if len(found) > len(new):
+        print(f"note: {len(found) - len(new)} older problem(s) were there before this commit; `wiki-tool.py check` lists them")
+    return len(new)
+
 def main(kind):
-    leaks = 0
+    leaks = problems = 0
     if kind == "pre-commit":
+        problems = page_check()
         files = git("diff", "--cached", "--name-only", "--diff-filter=ACMRD").stdout.splitlines()
         leaks = scan(files, lambda f: git("show", f":{f}").stdout if git("cat-file", "-e", f":{f}").returncode == 0 else "")
     else:
@@ -2279,25 +2412,54 @@ def main(kind):
     if leaks:
         print("\nRejected: plaintext secrets found. Keep values in a secret store and write a pointer "
               "(env:NAME, 1password:..., keychain:...) on the page.")
-    if leaks:
+    if leaks or problems:
         sys.exit(1)
 '''
 
 
+def hook_text(kind: str) -> str:
+    """A hook that runs where the skill is not installed: the scan and the page check are copied into it."""
+    import inspect
+    shared = "\n\n".join(inspect.getsource(f) for f in
+                         (split_frontmatter, _strip_comment, _scalar, parse_fm, strip_code, wikilinks, page_problems))
+    constants = "\n".join(f"{n} = {v!r}" for n, v in (("PAGE_DIRS", PAGE_DIRS), ("ROOT_DOCS", ROOT_DOCS),
+                          ("SECTION_INDEX", SECTION_INDEX), ("PROBLEM_TEXT", PROBLEM_TEXT), ("REQUIRED", DEFAULTS["required"])))
+    return (f"#!/usr/bin/env python3\n# {kind} hook generated by {PRODUCT} {TOOL_VERSION} wiki-tool.py; "
+            f"self-contained: secret scan" + (" and page check" if kind == "pre-commit" else "") + ".\n"
+            f"{LEAK_CORE}\n{constants}\n\n{shared}\n{HOOK_DRIVER}\nmain({kind!r})\n")
+
+
+def is_our_hook(target: Path) -> bool:
+    head = target.read_text(encoding="utf-8", errors="replace").splitlines()[:2]
+    return len(head) == 2 and f"hook generated by {PRODUCT} " in head[1]
+
+
+def hook_state(wiki: Path) -> str:
+    """ok | missing | from an older version. Somebody's own hook counts as ok: it is theirs to keep."""
+    if not (wiki / ".git").is_dir():
+        return "ok"   # not a clone, or a worktree that uses the hooks of its clone
+    target = wiki / ".git" / "hooks" / "pre-commit"
+    if not target.exists():
+        return "missing"
+    body = lambda text: text.split("\n", 2)[-1]   # without the line that names the version
+    if is_our_hook(target) and body(target.read_text(encoding="utf-8", errors="replace")) != body(hook_text("pre-commit")):
+        return "from an older version"
+    return "ok"
+
+
 def install_hook(target: Path, kind: str, force: bool) -> int:
-    if target.exists() and not force:
+    ours = target.exists() and is_our_hook(target)
+    if target.exists() and not ours and not force:
         alt = target.with_name(target.name + ".llm-wiki-ytplus")
         print(f"{target} already exists; wrote {alt.name} instead. Merge it by hand or rerun with --force "
               f"(the old hook is then kept as {target.name}.bak).", file=sys.stderr)
         target = alt
-    elif target.exists():
+    elif target.exists() and not ours:
         target.rename(target.with_name(target.name + ".bak"))
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(f"#!/usr/bin/env python3\n# {kind} hook generated by {PRODUCT} {TOOL_VERSION} wiki-tool.py; "
-                      f"self-contained leak scan.\n{LEAK_CORE}\n{HOOK_DRIVER}\n"
-                      f"main({kind!r})\n", encoding="utf-8")
+    target.write_text(hook_text(kind), encoding="utf-8")
     target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    print(f"installed {kind} hook: {target}")
+    print(f"{'updated' if ours else 'installed'} {kind} hook: {target}")
     return 0
 
 
@@ -2311,6 +2473,208 @@ def cmd_hook(wiki: Path, args) -> int:
 
 
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# search (Karpathy: "a naive search script as the need arises"; keyword only, Python's own SQLite)
+
+CJK = "\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+SEARCH_CHUNK = 800            # characters per indexed piece; a heading starts a new one
+SEARCH_RAW_SUFFIX = {".md", ".txt"}
+SEARCH_SCHEMA = "1"           # bump when tokens, pieces or tables change: the originals' cache is rebuilt
+
+
+def search_tokens(text: str, query: bool = False) -> list:
+    """Words as they are, Chinese / Japanese / Korean runs as overlapping pairs (SQLite cannot segment
+    them). A run's last character is also kept alone, so a one-character query can match by prefix."""
+    out = []
+    for m in re.finditer(rf"[{CJK}]+|[^\W_{CJK}]+", text):
+        w = m.group().lower()
+        if re.match(rf"[{CJK}]", w):
+            out += [w[i:i + 2] for i in range(len(w) - 1)]
+            if not query or len(w) == 1:
+                out.append(w[-1])
+        else:
+            out.append(w)
+    return out
+
+
+def search_pieces(text: str, title: str):
+    """(first line, last line, title + nearest heading, text) for each piece of one file."""
+    buf, start, size, head = [], 1, 0, ""
+    for n, line in enumerate(text.splitlines(), 1):
+        heading = re.match(r"#{1,6} +(.+)", line)
+        if buf and (heading or size + len(line) > SEARCH_CHUNK):
+            yield start, n - 1, f"{title} {head}", "\n".join(buf)
+            buf, size = [], 0
+        if heading:
+            head = heading.group(1)
+        if not buf:
+            start = n
+        buf.append(line)
+        size += len(line)
+    if buf:
+        yield start, n, f"{title} {head}", "\n".join(buf)
+
+
+def _search_tables(db) -> None:
+    db.executescript("""
+        create table meta(schema text);
+        create table files(path text primary key, mtime integer, size integer);
+        create table pieces(id integer primary key autoincrement, path text, first integer, last integer);
+        create index pieces_path on pieces(path);
+        create virtual table words using fts5(title, body, content='', tokenize='unicode61');""")
+    db.execute("insert into meta values(?)", (SEARCH_SCHEMA,))
+
+
+def _search_add(db, rel: str, text: str) -> None:
+    fm = parse_fm(split_frontmatter(text)[0]) if text.startswith("---") else {}
+    title = f"{rel} {fm.get('title') or ''}"
+    for first, last, head, body in search_pieces(text, title):
+        cur = db.execute("insert into pieces(path, first, last) values(?,?,?)", (rel, first, last))
+        db.execute("insert into words(rowid, title, body) values(?,?,?)",
+                   (cur.lastrowid, " ".join(search_tokens(head)), " ".join(search_tokens(body))))
+
+
+def _search_files(wiki: Path, raw: bool) -> dict:
+    """{path from the wiki root: Path}: the pages, or the text files under raw/."""
+    if not raw:
+        return {p.relative_to(wiki).as_posix(): p for d in PAGE_DIRS for p in all_md(wiki, d)
+                if not is_template(p) and not is_index(p)}
+    out = {}
+    for d, dirs, names in os.walk(wiki / "raw"):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for name in names:
+            if not name.startswith(".") and Path(name).suffix.lower() in SEARCH_RAW_SUFFIX:
+                p = Path(d) / name
+                out[p.relative_to(wiki).as_posix()] = p
+    return out
+
+
+def _search_refresh(db, files: dict) -> None:
+    """Bring the originals' cache up to date: only files whose size or time changed are read again."""
+    row = db.execute("select schema from meta").fetchone() if db.execute(
+        "select 1 from sqlite_master where name='meta'").fetchone() else None
+    total = db.execute("select coalesce(max(id), 0), count(*) from pieces").fetchone() if row else (0, 0)
+    # a contentless table cannot drop words: pieces of changed files are only unlinked (their numbers are
+    # never used again: autoincrement), so rebuild now and then
+    if not row or row[0] != SEARCH_SCHEMA or total[0] > 1000 and total[1] < total[0] * 0.7:
+        for t in ("meta", "files", "pieces", "words"):
+            db.execute(f"drop table if exists {t}")
+        _search_tables(db)
+    known = {p: (m, z) for p, m, z in db.execute("select path, mtime, size from files")}
+    now = {}
+    for rel, p in files.items():
+        try:
+            st = p.stat()
+            now[rel] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue
+    changed = [rel for rel in now if known.get(rel) != now[rel]]
+    for rel in [*changed, *(set(known) - set(now))]:
+        db.execute("delete from pieces where path=?", (rel,))
+        db.execute("delete from files where path=?", (rel,))
+    for rel in changed:
+        _search_add(db, rel, files[rel].read_text(encoding="utf-8", errors="replace"))
+        db.execute("insert into files values(?,?,?)", (rel, *now[rel]))
+    db.commit()
+
+
+def search_db(wiki: Path, raw: bool):
+    """(connection, note). Pages: indexed in memory on every call, so nothing can be out of date.
+    Originals: a cache outside the wiki, safe to delete."""
+    import sqlite3
+    files = _search_files(wiki, raw)
+    if raw:
+        cache = state_home() / "search" / (hashlib.sha256(str(wiki.resolve()).encode()).hexdigest()[:12] + ".db")
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            if not cache.exists():
+                os.close(os.open(cache, os.O_CREAT | os.O_WRONLY, 0o600))   # it holds words from private originals
+            db = sqlite3.connect(cache, timeout=60)
+            try:
+                _search_refresh(db, files)
+            except sqlite3.OperationalError:
+                raise
+            except sqlite3.DatabaseError:      # a damaged cache: it is only a copy, start over
+                db.close()
+                cache.write_bytes(b"")
+                db = sqlite3.connect(cache, timeout=60)
+                _search_refresh(db, files)
+            return db, ""
+        except (OSError, sqlite3.OperationalError):    # a sandbox that may read the home folder but not write it
+            try:
+                db = sqlite3.connect(f"{cache.as_uri()}?mode=ro", uri=True, timeout=60)
+                if db.execute("select schema from meta").fetchone()[0] == SEARCH_SCHEMA:
+                    return db, "(this session cannot write the search cache: originals added since the last search are missing)"
+            except (sqlite3.Error, TypeError):
+                pass
+    db = sqlite3.connect(":memory:")
+    _search_tables(db)
+    for rel, p in files.items():
+        _search_add(db, rel, p.read_text(encoding="utf-8", errors="replace"))
+    return db, ""
+
+
+def search(db, wordings: list, limit: int) -> list:
+    """[(path, first, last, wordings that found it)], best first. Each wording ranks files by their best
+    piece (BM25, a word in the title counts more); a file's places in the lists are then added up."""
+    score, where, by = {}, {}, {}
+    for wording in wordings:
+        terms = [f'"{t}"*' if len(t) == 1 and re.match(rf"[{CJK}]", t) else f'"{t}"'
+                 for t in dict.fromkeys(search_tokens(wording, query=True))]
+        if not terms:
+            continue
+        rows = db.execute("select p.path, p.first, p.last from words join pieces p on p.id = words.rowid "
+                          "where words match ? order by bm25(words, 3.0, 1.0) limit 400", (" OR ".join(terms),))
+        seen = {}
+        for path, first, last in rows:
+            seen.setdefault(path, (first, last))
+        for place, (path, span) in enumerate(seen.items(), 1):
+            gain = 1 / (5 + place)
+            if gain > max(by.get(path, {}).values(), default=0):
+                where[path] = span
+            by.setdefault(path, {})[wording] = gain
+            score[path] = score.get(path, 0) + gain
+    best = sorted(score, key=lambda p: (-score[p], p))[:limit]
+    return [(p, *where[p], [w for w in wordings if w in by[p]]) for p in best]
+
+
+def _search_line(lines: list, first: int, last: int, tokens: set, width: int) -> tuple:
+    """(line number, excerpt) of the line in a piece that holds most of the searched words."""
+    n = max(range(first, min(last, len(lines)) + 1),
+            key=lambda i: (len(tokens & set(search_tokens(lines[i - 1]))), -i), default=first)
+    line = " ".join(lines[n - 1].split()) if n <= len(lines) else ""
+    hits = [m.start() for t in tokens for m in re.finditer(re.escape(t), line.lower())]
+    at = max((sum(a <= h < a + width for h in hits), -a) for a in [0, *(max(0, h - 20) for h in hits)])[1] * -1
+    return n, ("…" if at else "") + line[at:at + width] + ("…" if at + width < len(line) else "")
+
+
+def cmd_search(wiki: Path, args) -> int:
+    try:
+        db, note = search_db(wiki, args.raw)
+    except Exception as e:
+        if "fts5" not in str(e):
+            raise
+        print("this Python's SQLite has no full-text search (fts5); search the pages with grep instead", file=sys.stderr)
+        return 2
+    found = search(db, args.wording, args.limit)
+    for i, (rel, first, last, _) in enumerate(found, 1):
+        text = (wiki / rel).read_text(encoding="utf-8", errors="replace") if (wiki / rel).exists() else ""
+        title = parse_fm(split_frontmatter(text)[0]).get("title") if text.startswith("---") else ""
+        n, excerpt = _search_line(text.splitlines(), first, last,
+                                  {t for w in args.wording for t in search_tokens(w, query=True)}, args.width)
+        print(f"{i}. {rel}:{n}" + (f"  {title}" if title else "") + f"\n   {excerpt}")
+    if note:
+        print(note)
+    if not found:
+        print("nothing found")
+    if not found or len(args.wording) < 2:
+        print("Not it? Search again with the words the page itself would use (names, products, the plain term), "
+              'several wordings in one call: search "wording 1" "wording 2".'
+              + ("" if args.raw else " Still nothing: --raw searches the originals.")
+              + " Not found is not the same as not there.")
+    return 0 if found else 1
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="wiki-tool.py", description=f"{PRODUCT} helper")
@@ -2333,6 +2697,14 @@ def main() -> int:
     p.add_argument("--log", help="title of the log.md entry (what was recorded and from where); "
                                  "default: the page path. Do not add a second entry for the same change")
     p.set_defaults(func=cmd_new)
+
+    p = sub.add_parser("search", help="find pages by keyword, best first (originals in raw/ with --raw)")
+    p.add_argument("wording", nargs="+", help="what to look for; quote each wording and give several: the "
+                                              "user's own words, and the words the page would use")
+    p.add_argument("--raw", action="store_true", help="search the originals instead of the pages (first run builds a cache)")
+    p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--width", type=int, default=120, help="characters shown per result")
+    p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("check", help="mechanical lint")
     p.add_argument("--leak-only", action="store_true", help="only the plaintext-secret scan")
