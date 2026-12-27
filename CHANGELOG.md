@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.27 — 2026-12-27
+
+Four lightweight mechanisms adapted from large-scale multi-agent knowledge bases, kept in pure files and
+Python's standard library without adding a daemon or database.
+
+- **`wiki-tool.py commit -m "<msg>" [--push|--no-push] <path>...`** commits only the named paths through
+  an isolated temporary Git index under a local lock, strips another concurrent session's uncommitted
+  `index.md` lines without touching its working files, runs the pre-commit leak and link check before
+  moving `HEAD`, and merges concurrent remote commits in memory (`git merge-tree --write-tree`, with a
+  3-way index fallback on older Git) instead of running `git pull --rebase` over a dirty working tree.
+- **`aliases: [...]` and zero-model duplicate checks (`[dedupe]`).** Alternate names, nicknames and
+  transcription homophones on a page (`new --alias`) are indexed in `search` with direct-match ranking
+  (punctuation names like `C++` included), and `check` flags two cards claiming the same name or alias.
+- **Source trust labels (`trust: owner | curated | external`).** `search` tags `[trust: external]` hits
+  inline so outside claims are not mistaken for settled user decisions, and `check` warns (`[trust]`)
+  when an unverified external page sits in `entities/` or `concepts/` without `contested: true` or when
+  a `trust: owner` page rests on an external source.
+- **Evidence watermarks (`based_on` / `based_on_sha` and `wiki-tool.py pin`).** Derived pages (`queries/`,
+  `comparisons/`, Q&A sheets) can pin the pages they draw on (`new --based-on <page>` or
+  `wiki-tool.py pin <page>`). When a cited page's body changes—even on the same day—`check` flags
+  `[stale]` at zero model cost until re-verified and re-pinned.
+
 ## 0.1.26 — 2026-12-25
 
 The gist says a wiki that outgrows its index wants "a naive search script". Until now the skill only

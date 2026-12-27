@@ -1,7 +1,7 @@
 ---
 name: llm-wiki-ytplus
 description: "Agent-maintained markdown knowledge base on Karpathy's LLM Wiki pattern, plus record categories with field templates so the agent keeps the current state of things the user tracks (servers, accounts, phone numbers, cases, clients...). Use when the user wants to start a wiki or knowledge base, record or update something they track, hand in a source to file, lint it, or ask about anything the wiki may hold: a person, a project, a past event, what someone said or decided."
-version: 0.1.26
+version: 0.1.27
 author: XTian (built on Hermes Agent llm-wiki)
 license: MIT
 platforms: [linux, macos, windows]
@@ -45,7 +45,7 @@ A correction is recorded at once on the page it concerns. It becomes a rule the 
 of thing goes wrong (at once if money, privacy, permissions or wrong data are at stake): a check first,
 else a skill read on demand, this page last, because every session pays for it.
 After editing it, run `register` so every tool's copy follows. A wiki without one: create it, set `agent_preferences_page`, `register`.
-Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|search|check|index|hook|where|register|update|export|import`;
+Tool: `python3 <this skill>/scripts/wiki-tool.py [--wiki PATH] init|new|commit|pin|search|check|index|hook|where|register|update|export|import`;
 its `--help` is the truth when it differs from these docs.
 **First use in a session:** run `wiki-tool.py update --quiet`. It is silent unless a newer release is out
 (looked up at most once a day) or a pointer needed fixing; then tell the user in a sentence or two and
@@ -83,6 +83,13 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
   Summary pages (project record, overview) hold conclusions + links; dates, prices, to-dos live on one page.
 - Index line: `- [[name]] — one short sentence`; don't repeat page fields (status, owner).
 - Tags only from SCHEMA's tag table (add there first); themes across categories, never a category name.
+- **Aliases, trust tiers, and evidence watermarks.** Entity and topic pages may carry `aliases: [nick,
+  old-name, typo]` so `search` matches alternate names directly and `check` flags duplicate cards
+  (`[dedupe]`). Pages summarizing outside material carry `trust: external` (vs `owner` for user-settled
+  facts, `curated` for agent synthesis); `search` labels `[trust: external]` hits and `check` warns if an
+  unverified external page sits in `entities/` or `concepts/` without `contested: true`. Derived answers
+  or Q&A pages may pin `based_on: [source-page]` (`new --based-on` or `wiki-tool.py pin <page>`): when a
+  source page changes, `check` flags `[stale]` at zero model cost.
 - **Knowledge pages: current conclusion only.** Supplement → merge; supersede → rewrite (old in git);
   two pages disagree and one is newer and dated → the newer wins, fix the older (not a question for the
   user); dispute (two sources, no decision yet) → one line `contested: A says … (source); B says … (source)`,
@@ -111,11 +118,11 @@ Priority: the user's explicit words now > `SCHEMA.md` > this skill's defaults.
    changed (a date, a status), fix it in the same edit; one `log.md` entry per change, action one of
    `create update ingest query lint review archive`. `new` writes its entry: pass `--log "<what, from where>"`
    rather than adding a second one.
-3. `check` passes; commit (old → new values and sources in the message). In `sync_mode: auto`, push
-   to the approved remote and branch. In `sync_mode: manual`, keep the local commit and ask before
-   pushing. Commit only the files you changed, by name (`git add <page> log.md`), never `git add -A`
-   or `.`: another session's unfinished pages would go out under your message. Check
-   `git show --stat HEAD` after.
+3. `check` passes; commit only the files you changed with `wiki-tool.py commit -m "<old → new, source>"
+   <page> index.md log.md` (takes a local lock, strips other concurrent sessions' uncommitted `index.md`
+   lines without touching their files, and merges remote commits in memory via `git merge-tree` when
+   pushing in `sync_mode: auto` or with `--push`; never `git add -A` or `.`). In `sync_mode: manual`, it
+   commits locally (`--no-push`) and you ask before pushing. Check `git show --stat HEAD` after.
 4. Reply with where it went, user-facing name + path:
    "Records › VPS › hk01, field renew_at (`entities/vps/hk01.md`)".
 

@@ -12,6 +12,9 @@ subtype: vps                # entities in a declared category only
 created: 2026-11-30
 updated: 2026-11-30
 tags: []                    # from SCHEMA's tag table
+aliases: []                 # optional alternate names / nicknames / homophones for search & dedupe
+trust: curated              # optional: owner | curated | external (outside unverified claims)
+based_on: []                # optional source page stems this derived page depends on (`pin` stamps hashes)
 <template fields>           # flat key: value / key: [a, b]
 contested: true             # knowledge pages with an open dispute only
 ---
@@ -165,7 +168,7 @@ records, update the record in the same task and remove claims it superseded. Do 
 When the user asks, or on a schedule. Log `## [date] lint | N issues`.
 
 - Mechanical: `wiki-tool.py check` — leaks, broken links, index gaps, required fields, entry
-  index and SCHEMA size, category count, tags outside the tag table or repeating a category, stale `@verified` dates, overdue `contested`, orphans, long pages,
+  index and SCHEMA size, category count, tags outside the tag table or repeating a category, duplicate entity names or colliding `aliases` (`[dedupe]`), `trust: external` placed on settled `entities/` or `concepts/` pages without `contested: true` (`[trust]`), derived pages whose `based_on` source page changed (`[stale]`, refreshed via `wiki-tool.py pin`), stale `@verified` dates, overdue `contested`, orphans, long pages,
   the pointer read twice or past its budget in a tool's always-loaded files, the pointer plus start pages past
   `start_max_chars` (with the longest items named), answers not filed
   back for 30 days, when the index alone is no longer enough, and a weekday that does not match its date ('12-11 周四').
@@ -241,7 +244,7 @@ The wiki stays the one source of truth; the export is generated from it.
   item it answers on a start page (now.md) is closed or rewritten in the same change. Writing the
   decision in one place and leaving the to-do in the other is how a settled question gets asked again.
 - Bump `updated`; new page → index line; log line; `check` passes; commit and push if the wiki is a
-  git repo, adding only the files you changed by name, never `git add -A`.
+  git repo (`wiki-tool.py commit -m "..." <page> index.md log.md`), adding only the files you changed by name, never `git add -A`.
 
 ## Reporting
 

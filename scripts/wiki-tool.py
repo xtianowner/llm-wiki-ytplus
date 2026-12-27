@@ -8,7 +8,9 @@ Wiki location: --wiki PATH, else $WIKI_PATH, else the current directory if it ho
 SCHEMA.md, else the registered default wiki (~/.llm-wiki-ytplus/default_wiki), else ~/wiki.
 
     wiki-tool.py init [--lang zh|en] [--git]
-    wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S] [--log L]
+    wiki-tool.py new <entity|concept|comparison|query|source> <name> [--subtype S] [--title T] [--summary S] [--log L] [--alias A] [--trust T] [--based-on P]
+    wiki-tool.py commit -m "<msg>" [--push|--no-push] <path>...   # lock + surgical commit + in-memory remote merge
+    wiki-tool.py pin <page> [--based-on <target>...]              # refresh evidence watermarks on a derived page
     wiki-tool.py check [--leak-only] [--strict]
     wiki-tool.py index split|merge <section>    # move a long section into <section>/_index.md, or back
     wiki-tool.py hook install [--bare REPO] [--force]
@@ -35,7 +37,7 @@ import sys
 import time
 from pathlib import Path
 
-TOOL_VERSION = "0.1.26"
+TOOL_VERSION = "0.1.27"
 PRODUCT = "llm-wiki-ytplus"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("LLM_WIKI_YTPLUS_REPO", "xtianowner/llm-wiki-ytplus")   # GitHub owner/name for `update`
@@ -218,6 +220,66 @@ def read_page(path: Path):
     text = path.read_text(encoding="utf-8", errors="replace")
     fm_lines, body = split_frontmatter(text)
     return parse_fm(fm_lines), body, text
+
+
+TRUST_TIERS = ("owner", "curated", "external")
+
+
+def _list_field(fm: dict, *keys: str) -> list:
+    out = []
+    for k in keys:
+        v = fm.get(k)
+        if isinstance(v, list):
+            items = [str(x).strip() for x in v]
+        elif isinstance(v, str) and v.strip().lower() not in (EMPTY_VALUES | UNKNOWN_VALUES):
+            items = [x.strip().strip("'\"") for x in re.split(r"[,，]", v)]
+        else:
+            items = []
+        for x in items:
+            if x and x.lower() not in (EMPTY_VALUES | UNKNOWN_VALUES) and x not in out:
+                out.append(x)
+    return out
+
+
+def page_aliases(fm: dict) -> list:
+    return _list_field(fm, "aliases", "alias")
+
+
+def page_trust(fm: dict) -> str:
+    return str(fm.get("trust") or fm.get("trust_tier") or "").strip().lower()
+
+
+def page_based_on(fm: dict) -> list:
+    out = []
+    for raw in _list_field(fm, "based_on"):
+        stem = raw.strip().strip("[]").split("|")[0].split("#")[0].strip()
+        if stem.endswith(".md"):
+            stem = stem[:-3]
+        stem = stem.split("/")[-1].strip()
+        if stem and stem not in out:
+            out.append(stem)
+    return out
+
+
+def page_based_on_sha(fm: dict) -> dict:
+    out = {}
+    for item in _list_field(fm, "based_on_sha"):
+        if ":" in item:
+            k, v = item.split(":", 1)
+            k = k.strip().strip("[]").split("/")[-1]
+            if k.endswith(".md"):
+                k = k[:-3]
+            if k and v.strip():
+                out[k] = v.strip()
+    return out
+
+
+def page_body_sha(path: Path) -> str:
+    return _sha(read_page(path)[1].strip())[:12]
+
+
+def _norm_alias(s: str) -> str:
+    return re.sub(r"[\s·•._-]+", "", str(s).strip().lower())
 
 
 # ---------------------------------------------------------------------------
@@ -1023,15 +1085,93 @@ def cmd_check(wiki: Path, args) -> int:
         add("warn", "tag", f"no tag table in SCHEMA.md ({len(used)} tags in use, {once} used once); add a "
                            "`## … <!-- tag-taxonomy -->` section listing 10–20 tags")
 
-    # --- links, index, orphans
+    # --- links, index, orphans, trust, watermarks, dedupe
     root_index = (wiki / "index.md").read_text(encoding="utf-8", errors="replace") if (wiki / "index.md").exists() else ""
     subs_idx = section_indexes(wiki)
+    by_stem = {p.stem: p for p in pages}
+    parsed_pages = {p.stem: read_page(p) for p in pages}
+    body_shas = {p.stem: _sha(parsed_pages[p.stem][1].strip())[:12] for p in pages}
     inbound = {p.stem: 0 for p in pages}
     for p in pages:
-        _, body, _ = read_page(p)
-        for t in wikilinks(body):
+        fm, body, _ = parsed_pages[p.stem]
+        for t in [*wikilinks(body), *page_based_on(fm)]:
             if t in inbound and t != p.stem:
                 inbound[t] += 1
+        tr = page_trust(fm)
+        parts = p.relative_to(wiki).parts
+        if tr and tr not in TRUST_TIERS:
+            add("warn", "field", f"{rel(p)} `trust` is {tr!r}; expected one of: {', '.join(TRUST_TIERS)}")
+        elif tr == "external" and parts[0] in (ENTITY_DIR, "concepts") and str(fm.get("contested", "")).lower() != "true":
+            add("warn", "trust", f"{rel(p)} is a {parts[0]} page marked `trust: external`; keep unverified outside "
+                                 "claims in `sources/` or mark `contested: true` until verified")
+        sha_map = page_based_on_sha(fm)
+        p_upd = as_date(fm.get("updated"))
+        for target in page_based_on(fm):
+            if target not in by_stem:
+                add("error", "broken", f"{rel(p)} based_on `{target}` does not exist")
+                continue
+            tfm = parsed_pages[target][0]
+            if tr == "owner" and page_trust(tfm) == "external":
+                add("warn", "trust", f"{rel(p)} claims `trust: owner` while based on external source `{target}`")
+            if target in sha_map:
+                if sha_map[target] != body_shas[target]:
+                    add("warn", "stale", f"{rel(p)} is stale: `{target}` changed since watermark {sha_map[target]} "
+                                         f"(now {body_shas[target]}); re-verify and run `wiki-tool.py pin {rel(p)}`")
+            else:
+                t_upd = as_date(tfm.get("updated"))
+                if p_upd and t_upd and t_upd > p_upd:
+                    add("warn", "stale", f"{rel(p)} (updated {p_upd}) is older than `{target}` (updated {t_upd}) "
+                                         f"which it is based on; re-verify and bump `updated` (or `wiki-tool.py pin {rel(p)}`)")
+
+    # --- entity / alias collision audit (zero-LLM dedupe)
+    distinct_pairs: set = set()
+    for p in pages:
+        fm, body, _ = parsed_pages[p.stem]
+        for other in _list_field(fm, "distinct_from"):
+            o = other.strip().strip("[]").removesuffix(".md").split("/")[-1]
+            if o in by_stem:
+                distinct_pairs.add(tuple(sorted((rel(p), rel(by_stem[o])))))
+        for line in strip_code(body).splitlines():
+            if re.search(r"不是(?:同一|一)个人|不同人|not the same (?:person|entity)", line, re.I):
+                for target in wikilinks(line):
+                    if target in by_stem and target != p.stem:
+                        distinct_pairs.add(tuple(sorted((rel(p), rel(by_stem[target])))))
+    claimed_global: dict = {}    # norm -> (Path, raw_label)
+    claimed_by_sub: dict = {}    # (sub, norm) -> (Path, raw_label)
+    reported_pairs: set = set()
+    for p in pages:
+        fm = parsed_pages[p.stem][0]
+        parts = p.relative_to(wiki).parts
+        sub = parts[1] if parts[0] == ENTITY_DIR and len(parts) > 2 else None
+        for raw_label in (p.stem, *page_aliases(fm)):
+            key = _norm_alias(raw_label)
+            if len(key) < 2:
+                continue
+            prev = claimed_global.get(key)
+            if prev and prev[0] != p:
+                pair = tuple(sorted((rel(prev[0]), rel(p))))
+                if pair not in reported_pairs and pair not in distinct_pairs:
+                    reported_pairs.add(pair)
+                    add("warn", "dedupe", f"{pair[0]} and {pair[1]} both claim name/alias {raw_label!r}; "
+                                          "merge if same entity or disambiguate `aliases` (or `distinct_from`)")
+            else:
+                claimed_global.setdefault(key, (p, raw_label))
+        if sub and str(fm.get("status", "")).strip().lower() not in ("retired", "archived"):
+            title_val = str(fm.get("title") or "").strip()
+            for raw_label in ([title_val] if title_val else []) + page_aliases(fm) + [p.stem]:
+                key = _norm_alias(raw_label)
+                if len(key) < 2:
+                    continue
+                prev = claimed_by_sub.get((sub, key))
+                if prev and prev[0] != p:
+                    pair = tuple(sorted((rel(prev[0]), rel(p))))
+                    if pair not in reported_pairs and pair not in distinct_pairs:
+                        reported_pairs.add(pair)
+                        add("warn", "dedupe", f"{pair[0]} and {pair[1]} both claim {raw_label!r} in {ENTITY_DIR}/{sub}/; "
+                                              "merge if same entity or disambiguate")
+                else:
+                    claimed_by_sub.setdefault((sub, key), (p, raw_label))
+
     for name in ROOT_DOCS:
         doc = wiki / name
         if name in ("index.md", "log.md"):
@@ -1130,8 +1270,8 @@ def cmd_check(wiki: Path, args) -> int:
         return 1 if any(i[1] == "LEAK" for i in leaks) else 0
 
     order = ["LEAK", "export", "version", "schema", "date", "broken", "frontmatter", "field", "index", "agents",
-             "owner", "update", "secret", "budget", "search", "filing", "subtype", "tag", "contested", "stale",
-             "unknown", "orphan", "size", "guide"]
+             "owner", "update", "secret", "budget", "search", "filing", "subtype", "tag", "trust", "dedupe",
+             "contested", "stale", "unknown", "orphan", "size", "guide"]
     issues.sort(key=lambda i: (i[0] != "error", order.index(i[1]) if i[1] in order else 99))
     for sev, tag, msg in issues:
         print(f"{'!' if sev == 'error' else '-'} [{tag}] {msg}")
@@ -1549,6 +1689,22 @@ def cmd_new(wiki: Path, args) -> int:
     base = {"title": title, "type": kind, "created": date, "updated": date}
     if args.subtype:
         base["subtype"] = args.subtype
+    aliases = [a.strip() for a in (getattr(args, "alias", None) or []) if a and a.strip()]
+    trust = (getattr(args, "trust", None) or "").strip().lower()
+    based_on_raw = [b.strip().strip("[]").removesuffix(".md").split("/")[-1]
+                    for b in (getattr(args, "based_on", None) or []) if b and b.strip()]
+    for b in based_on_raw:
+        if b not in existing:
+            print(f"--based-on page {b!r} does not exist in this wiki", file=sys.stderr)
+            return 1
+    extra_fm = []
+    if aliases:
+        extra_fm.append("aliases: [" + ", ".join(aliases) + "]")
+    if trust:
+        extra_fm.append(f"trust: {trust}")
+    if based_on_raw:
+        extra_fm.append("based_on: [" + ", ".join(based_on_raw) + "]")
+        extra_fm.append("based_on_sha: [" + ", ".join(f"{b}:{page_body_sha(existing[b])}" for b in based_on_raw) + "]")
     if template:
         fm_lines, body = split_frontmatter(template.read_text(encoding="utf-8"))
         out, seen = [], set()
@@ -1557,16 +1713,23 @@ def cmd_new(wiki: Path, args) -> int:
                 k, v = raw.split(":", 1)
                 k = k.strip()
                 seen.add(k)
+                if k == "aliases" and aliases:
+                    out.append("aliases: [" + ", ".join(aliases) + "]")
+                    continue
+                if k == "trust" and trust:
+                    out.append(f"trust: {trust}")
+                    continue
                 v = f" {base[k]}" if k in base else (" " + v.split(" #")[0].strip() if v.strip() else "")
                 out.append(f"{k}:{v}".rstrip() if v.strip() else f"{k}:")
             elif raw.lstrip().startswith("#"):
                 continue
             else:
                 out.append(raw)
-        out = [f"{k}: {v}" for k, v in base.items() if k not in seen] + out
+        out = [f"{k}: {v}" for k, v in base.items() if k not in seen] + out + [
+            line for line in extra_fm if line.split(":", 1)[0] not in seen]
         body = body.replace("{title}", title).replace("{date}", date).lstrip("\n")
     else:
-        out = [f"{k}: {v}" for k, v in base.items()] + ["tags: []"]
+        out = [f"{k}: {v}" for k, v in base.items()] + ["tags: []"] + extra_fm
         if kind == "source":
             out.append("raw: ")
         body = SKELETONS[kind].format(title=title, date=date)
@@ -2480,7 +2643,7 @@ def cmd_hook(wiki: Path, args) -> int:
 CJK = "\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
 SEARCH_CHUNK = 800            # characters per indexed piece; a heading starts a new one
 SEARCH_RAW_SUFFIX = {".md", ".txt"}
-SEARCH_SCHEMA = "1"           # bump when tokens, pieces or tables change: the originals' cache is rebuilt
+SEARCH_SCHEMA = "2"           # bump when tokens, pieces or tables change: the originals' cache is rebuilt
 
 
 def search_tokens(text: str, query: bool = False) -> list:
@@ -2528,7 +2691,8 @@ def _search_tables(db) -> None:
 
 def _search_add(db, rel: str, text: str) -> None:
     fm = parse_fm(split_frontmatter(text)[0]) if text.startswith("---") else {}
-    title = f"{rel} {fm.get('title') or ''}"
+    aliases = " ".join(page_aliases(fm))
+    title = " ".join(x for x in (rel, str(fm.get("title") or ""), aliases) if x)
     for first, last, head, body in search_pieces(text, title):
         cur = db.execute("insert into pieces(path, first, last) values(?,?,?)", (rel, first, last))
         db.execute("insert into words(rowid, title, body) values(?,?,?)",
@@ -2649,6 +2813,37 @@ def _search_line(lines: list, first: int, last: int, tokens: set, width: int) ->
     return n, ("…" if at else "") + line[at:at + width] + ("…" if at + width < len(line) else "")
 
 
+def _alias_matches(wiki: Path, wordings: list) -> dict:
+    """{rel_path: bonus} for pages whose stem, title or `aliases` match a wording directly (handles nicknames,
+    homophones and punctuation names like C++ that word tokenizers strip)."""
+    out = {}
+    q_norms = [(w, _norm_alias(w), w.strip().lower()) for w in wordings if w and w.strip()]
+    if not q_norms:
+        return out
+    for rel, p in _search_files(wiki, raw=False).items():
+        fm, _, text = read_page(p)
+        n_lines = max(1, len(text.splitlines()))
+        names = [p.stem, str(fm.get("title") or "").strip(), *page_aliases(fm)]
+        best = 0.0
+        matched = []
+        for w, qn, ql in q_norms:
+            hit = 0.0
+            for nm in names:
+                if not nm:
+                    continue
+                nn, nl = _norm_alias(nm), nm.strip().lower()
+                if nl == ql or (qn and nn == qn):
+                    hit = max(hit, 0.6)
+                elif len(ql) >= 2 and (ql in nl or (len(qn) >= 2 and qn in nn)):
+                    hit = max(hit, 0.25)
+            if hit > 0:
+                best += hit
+                matched.append(w)
+        if best > 0:
+            out[rel] = (best, (1, min(20, n_lines)), matched)
+    return out
+
+
 def cmd_search(wiki: Path, args) -> int:
     try:
         db, note = search_db(wiki, args.raw)
@@ -2657,13 +2852,39 @@ def cmd_search(wiki: Path, args) -> int:
             raise
         print("this Python's SQLite has no full-text search (fts5); search the pages with grep instead", file=sys.stderr)
         return 2
-    found = search(db, args.wording, args.limit)
+    found = search(db, args.wording, args.limit * 2 if not args.raw else args.limit)
+    if not args.raw:
+        direct = _alias_matches(wiki, args.wording)
+        if direct:
+            merged_score, spans, words_by = {}, {}, {}
+            for rank, (rel, first, last, ws) in enumerate(found, 1):
+                merged_score[rel] = 1.0 / (2 + rank)
+                spans[rel] = (first, last)
+                words_by[rel] = list(ws)
+            for rel, (bonus, span, ws) in direct.items():
+                merged_score[rel] = merged_score.get(rel, 0.0) + bonus
+                spans.setdefault(rel, span)
+                words_by[rel] = list(dict.fromkeys([*words_by.get(rel, []), *ws]))
+            ordered = sorted(merged_score, key=lambda r: (-merged_score[r], r))[:args.limit]
+            found = [(r, *spans[r], words_by[r]) for r in ordered]
+        else:
+            found = found[:args.limit]
     for i, (rel, first, last, _) in enumerate(found, 1):
         text = (wiki / rel).read_text(encoding="utf-8", errors="replace") if (wiki / rel).exists() else ""
-        title = parse_fm(split_frontmatter(text)[0]).get("title") if text.startswith("---") else ""
+        fm = parse_fm(split_frontmatter(text)[0]) if text.startswith("---") else {}
+        title = fm.get("title") or ""
+        aliases = page_aliases(fm) if not args.raw else []
+        tr = page_trust(fm) if not args.raw else ""
+        badges = ""
+        if aliases:
+            badges += f" (aliases: {', '.join(aliases[:4])})"
+        if tr == "external":
+            badges += " [trust: external]"
+        if not args.raw and str(fm.get("contested", "")).lower() == "true":
+            badges += " [contested]"
         n, excerpt = _search_line(text.splitlines(), first, last,
                                   {t for w in args.wording for t in search_tokens(w, query=True)}, args.width)
-        print(f"{i}. {rel}:{n}" + (f"  {title}" if title else "") + f"\n   {excerpt}")
+        print(f"{i}. {rel}:{n}" + (f"  {title}" if title else "") + badges + f"\n   {excerpt}")
     if note:
         print(note)
     if not found:
@@ -2674,6 +2895,488 @@ def cmd_search(wiki: Path, args) -> int:
               + ("" if args.raw else " Still nothing: --raw searches the originals.")
               + " Not found is not the same as not there.")
     return 0 if found else 1
+
+
+# ---------------------------------------------------------------------------
+# pin: refresh `based_on_sha` evidence watermarks on a derived page
+
+def _resolve_page_arg(wiki: Path, raw_arg: str) -> Path | None:
+    cand = wiki / raw_arg
+    if cand.is_file():
+        return cand
+    if not raw_arg.endswith(".md") and (wiki / f"{raw_arg}.md").is_file():
+        return wiki / f"{raw_arg}.md"
+    stem = Path(raw_arg).stem
+    hits = [p for d in PAGE_DIRS for p in all_md(wiki, d) if p.stem == stem and not is_template(p) and not is_index(p)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def cmd_pin(wiki: Path, args) -> int:
+    page = _resolve_page_arg(wiki, args.page)
+    if page is None:
+        print(f"page not found: {args.page!r}", file=sys.stderr)
+        return 1
+    by_stem = {p.stem: p for d in PAGE_DIRS for p in all_md(wiki, d) if not is_template(p) and not is_index(p)}
+    fm_lines, body = split_frontmatter(page.read_text(encoding="utf-8"))
+    if not fm_lines:
+        print(f"{page.relative_to(wiki)} has no frontmatter", file=sys.stderr)
+        return 1
+    fm = parse_fm(fm_lines)
+    targets = page_based_on(fm)
+    for extra in args.based_on or []:
+        t = extra.strip().strip("[]").removesuffix(".md").split("/")[-1]
+        if t and t not in targets:
+            targets.append(t)
+    if not targets:
+        print(f"{page.relative_to(wiki)} has no `based_on` targets; pass `--based-on <page>`", file=sys.stderr)
+        return 1
+    missing = [t for t in targets if t not in by_stem]
+    if missing:
+        print(f"based_on page(s) not found: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    shas = [f"{t}:{page_body_sha(by_stem[t])}" for t in targets]
+    date = today().isoformat()
+    new_fm, skip_list = [], False
+    seen_based, seen_sha, seen_upd = False, False, False
+    for raw in fm_lines:
+        if skip_list:
+            if raw[:1] in (" ", "\t") and raw.strip().startswith("- "):
+                continue
+            skip_list = False
+        if raw[:1] not in (" ", "\t") and ":" in raw and not raw.lstrip().startswith("#"):
+            k = raw.split(":", 1)[0].strip()
+            if k == "based_on":
+                new_fm.append("based_on: [" + ", ".join(targets) + "]")
+                seen_based, skip_list = True, True
+                continue
+            if k == "based_on_sha":
+                new_fm.append("based_on_sha: [" + ", ".join(shas) + "]")
+                seen_sha, skip_list = True, True
+                continue
+            if k == "updated":
+                new_fm.append(f"updated: {date}")
+                seen_upd = True
+                continue
+        new_fm.append(raw)
+    if not seen_upd:
+        new_fm.append(f"updated: {date}")
+    if not seen_based:
+        new_fm.append("based_on: [" + ", ".join(targets) + "]")
+    if not seen_sha:
+        new_fm.append("based_on_sha: [" + ", ".join(shas) + "]")
+    page.write_text("---\n" + "\n".join(new_fm) + "\n---\n" + body + ("\n" if not body.endswith("\n") else ""),
+                    encoding="utf-8")
+    print(f"pinned {page.relative_to(wiki).as_posix()} -> {', '.join(shas)}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# commit: multi-session safe commit + in-memory remote merge push
+
+class _FileLock:
+    def __init__(self, path: Path, timeout: float = 60.0):
+        self.path = path
+        self.timeout = timeout
+        self.fh = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = open(self.path, "a+", encoding="utf-8")
+        deadline = time.time() + self.timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self.fh.seek(0)
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.time() >= deadline:
+                    self.fh.close()
+                    self.fh = None
+                    raise TimeoutError(f"commit lock busy after {self.timeout:.0f}s: {self.path}")
+                time.sleep(0.1)
+
+    def __exit__(self, *_):
+        if self.fh is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self.fh.seek(0)
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            self.fh.close()
+            self.fh = None
+
+
+def _blobs_from_listing(wiki: Path, listing: bytes) -> dict:
+    want = {}
+    for item in listing.split(b"\0"):
+        meta, _, path = item.partition(b"\t")
+        parts = meta.decode().split()
+        rel = path.decode("utf-8", "replace")
+        if len(parts) >= 3 and rel.endswith(".md") and (parts[1] == "blob" or parts[2] == "0"):
+            want[rel] = parts[2] if parts[1] == "blob" else parts[1]
+    if not want:
+        return {}
+    p = subprocess.run(["git", "-C", str(wiki), "cat-file", "--batch"],
+                       input="\n".join(want.values()).encode() + b"\n", capture_output=True)
+    out, at = {}, 0
+    for rel in want:
+        end = p.stdout.index(b"\n", at)
+        size = int(p.stdout[at:end].split()[2])
+        out[rel] = p.stdout[end + 1:end + 1 + size].decode("utf-8", "replace")
+        at = end + size + 2
+    return out
+
+
+def _filter_index_for_commit(disk_text: str, head_text: str, uncommitted_other_stems: set) -> str:
+    """Drop newly added `- [[other]]` index lines whose page exists on disk only in another session's
+    uncommitted work; leave the working-tree index.md untouched so that session keeps its line."""
+    if not uncommitted_other_stems:
+        return disk_text
+    head_lines = set(head_text.splitlines())
+    kept = []
+    for line in disk_text.splitlines():
+        if line not in head_lines and line.lstrip().startswith(("- [[", "* [[")):
+            links = wikilinks(line)
+            if links and links[0] in uncommitted_other_stems:
+                continue
+        kept.append(line)
+    return "\n".join(kept) + ("\n" if disk_text.endswith("\n") else "")
+
+
+def _merge_trees_in_memory(wiki: Path, remote_sha: str, local_sha: str) -> tuple:
+    """Return (ok: bool, tree_sha_or_error: str) without touching the working tree or shared git index."""
+    r = _git("-C", str(wiki), "merge-tree", "--write-tree", remote_sha, local_sha)
+    if r.returncode == 0:
+        return True, r.stdout.splitlines()[0].strip()
+    if r.returncode == 1:
+        conflicts = [l for l in (r.stdout + "\n" + r.stderr).splitlines() if "CONFLICT" in l]
+        return False, "\n".join(conflicts) or (r.stdout + r.stderr).strip()
+    # Fallback for Git < 2.38 without `merge-tree --write-tree`: temporary index 3-way merge
+    import tempfile
+    base_r = _git("-C", str(wiki), "merge-base", remote_sha, local_sha)
+    base = base_r.stdout.strip() if base_r.returncode == 0 else ""
+    with tempfile.TemporaryDirectory() as td:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(td) / "idx")}
+        g = lambda *a: subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(wiki), *a],
+                                      capture_output=True, text=True, env=env)
+        trees = [x for x in (base, remote_sha, local_sha) if x]
+        if g("read-tree", "-m", *trees).returncode != 0:
+            return False, "3-way read-tree failed"
+        unmerged = g("ls-files", "-u").stdout.splitlines()
+        if unmerged:
+            by_path: dict = {}
+            for line in unmerged:
+                meta, _, path = line.partition("\t")
+                stage = meta.split()[2]
+                by_path.setdefault(path, {})[stage] = meta.split()[1]
+            for path, stages in by_path.items():
+                if not all(k in stages for k in ("1", "2", "3")):
+                    return False, f"CONFLICT (add/delete): {path}"
+                f1, f2, f3 = Path(td) / "s1", Path(td) / "s2", Path(td) / "s3"
+                for st, fp in (("1", f1), ("2", f2), ("3", f3)):
+                    fp.write_bytes(subprocess.check_output(["git", "-C", str(wiki), "cat-file", "blob", stages[st]]))
+                union = ["--union"] if path.endswith(("log.md", "inbox.md")) else []
+                mf = subprocess.run(["git", "-C", str(wiki), "merge-file", "-p", *union, str(f2), str(f1), str(f3)],
+                                    capture_output=True)
+                if mf.returncode != 0:
+                    return False, f"CONFLICT (content): Merge conflict in {path}"
+                blob = subprocess.run(["git", "-C", str(wiki), "hash-object", "-w", "--stdin"],
+                                      input=mf.stdout, capture_output=True, check=True).stdout.decode().strip()
+                g("update-index", "--force-remove", "--", path)
+                g("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        wt = g("write-tree")
+        return (True, wt.stdout.strip()) if wt.returncode == 0 else (False, wt.stderr.strip())
+
+
+def _apply_incoming_files(wiki: Path, from_sha: str, to_sha: str) -> list:
+    """Bring files changed between `from_sha` and `to_sha` (remote side of an in-memory merge) into the
+    shared index and working tree without clobbering another local session's dirty edits."""
+    notes = []
+    diff = _git("-C", str(wiki), "diff-tree", "-r", "-z", "--name-status", from_sha, to_sha)
+    parts = diff.stdout.split("\0")
+    i = 0
+    while i + 1 < len(parts):
+        status, rel = parts[i], parts[i + 1]
+        i += 2
+        if not status:
+            continue
+        full = wiki / rel
+        had_before = _git("-C", str(wiki), "cat-file", "-e", f"{from_sha}:{rel}").returncode == 0
+        old_bytes = subprocess.run(["git", "-C", str(wiki), "cat-file", "blob", f"{from_sha}:{rel}"],
+                                   capture_output=True).stdout if had_before else None
+        if status.startswith("D"):
+            if not full.exists() or (old_bytes is not None and full.read_bytes() == old_bytes):
+                if full.exists():
+                    full.unlink()
+            else:
+                notes.append(f"kept dirty local file {rel} (deleted upstream)")
+            _git("-C", str(wiki), "update-index", "--force-remove", "--", rel)
+            continue
+        meta = _git("-C", str(wiki), "ls-tree", to_sha, "--", rel).stdout.split()
+        if len(meta) < 3:
+            continue
+        mode, blob = meta[0], meta[2]
+        new_bytes = subprocess.run(["git", "-C", str(wiki), "cat-file", "blob", blob], capture_output=True).stdout
+        _git("-C", str(wiki), "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}")
+        disk_clean = (not full.exists() and old_bytes is None) or (
+            full.is_file() and old_bytes is not None and full.read_bytes() == old_bytes)
+        if disk_clean:
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_bytes(new_bytes)
+        elif full.is_file() and old_bytes is not None:
+            import tempfile
+            with tempfile.TemporaryDirectory() as td:
+                fb, fd, fn = Path(td) / "base", Path(td) / "disk", Path(td) / "new"
+                fb.write_bytes(old_bytes)
+                fd.write_bytes(full.read_bytes())
+                fn.write_bytes(new_bytes)
+                union = ["--union"] if rel.endswith(("log.md", "inbox.md")) else []
+                mf = subprocess.run(["git", "-C", str(wiki), "merge-file", "-p", *union, str(fd), str(fb), str(fn)],
+                                    capture_output=True)
+                if mf.returncode == 0:
+                    full.write_bytes(mf.stdout)
+                else:
+                    notes.append(f"left dirty local edits in {rel} untouched (overlaps remote change)")
+        else:
+            notes.append(f"left untracked local file {rel} untouched")
+    return notes
+
+
+def cmd_commit(wiki: Path, args) -> int:
+    if not (wiki / ".git").exists():
+        print(f"{wiki} is not a git repository", file=sys.stderr)
+        return 2
+    wiki_real = wiki.resolve()
+    rels = []
+    for raw_p in args.paths:
+        if raw_p.strip() in (".", "..", "*") or "*" in raw_p or "?" in raw_p:
+            print(f"refusing {raw_p!r}: pass explicit file paths so another session's work is not swept in",
+                  file=sys.stderr)
+            return 2
+        cand = Path(raw_p)
+        full = (cand if cand.is_absolute() else (wiki / cand)).resolve()
+        try:
+            rel = full.relative_to(wiki_real).as_posix()
+        except ValueError:
+            print(f"path outside wiki: {raw_p}", file=sys.stderr)
+            return 2
+        if full.is_dir():
+            print(f"refusing folder {rel!r}: name the exact files you changed", file=sys.stderr)
+            return 2
+        if rel not in rels:
+            rels.append(rel)
+
+    import tempfile
+    lock_path = wiki / ".git" / "wiki-tool-commit.lock"
+    try:
+        with _FileLock(lock_path, timeout=60.0):
+            has_head = _git("-C", str(wiki), "rev-parse", "-q", "--verify", "HEAD").returncode == 0
+            head_sha = _git("-C", str(wiki), "rev-parse", "HEAD").stdout.strip() if has_head else ""
+            head_tree = _git("-C", str(wiki), "rev-parse", "HEAD^{tree}").stdout.strip() if has_head else ""
+
+            with tempfile.TemporaryDirectory() as td:
+                tmp_idx = Path(td) / "index"
+                env = {**os.environ, "GIT_INDEX_FILE": str(tmp_idx)}
+                g_idx = lambda *a: subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(wiki), *a],
+                                                  capture_output=True, text=True, env=env)
+                if has_head:
+                    r = g_idx("read-tree", "HEAD")
+                    if r.returncode != 0:
+                        print(r.stderr.strip(), file=sys.stderr)
+                        return 1
+
+                head_files = set(_git("-C", str(wiki), "ls-tree", "-r", "--name-only", "HEAD").stdout.splitlines()) \
+                    if has_head else set()
+                known_stems = {Path(f).stem for f in head_files if f.endswith(".md") and Path(f).name != SECTION_INDEX}
+                for rel in rels:
+                    if rel.endswith(".md") and Path(rel).name != SECTION_INDEX:
+                        if (wiki / rel).is_file():
+                            known_stems.add(Path(rel).stem)
+                        else:
+                            known_stems.discard(Path(rel).stem)
+                disk_stems = {p.stem for d in PAGE_DIRS for p in all_md(wiki, d)
+                              if not is_template(p) and not is_index(p)}
+                uncommitted_other_stems = disk_stems - known_stems
+
+                staged_entries = {}  # rel -> (mode, blob_sha) or None if deleted
+                for rel in rels:
+                    full = wiki / rel
+                    if full.is_file():
+                        data = full.read_bytes()
+                        if (rel == "index.md" or rel.endswith("/" + SECTION_INDEX)) and uncommitted_other_stems:
+                            head_idx = _git("-C", str(wiki), "show", f"HEAD:{rel}").stdout \
+                                if (has_head and rel in head_files) else ""
+                            filtered = _filter_index_for_commit(
+                                data.decode("utf-8", "replace"), head_idx, uncommitted_other_stems)
+                            data = filtered.encode("utf-8")
+                        blob = subprocess.run(["git", "-C", str(wiki), "hash-object", "-w", "--stdin"],
+                                              input=data, capture_output=True, check=True).stdout.decode().strip()
+                        mode = "100755" if (os.name != "nt" and os.access(full, os.X_OK)) else "100644"
+                        r = g_idx("update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}")
+                        if r.returncode != 0:
+                            print(r.stderr.strip(), file=sys.stderr)
+                            return 1
+                        staged_entries[rel] = (mode, blob)
+                    elif has_head and rel in head_files:
+                        g_idx("update-index", "--force-remove", "--", rel)
+                        staged_entries[rel] = None
+                    else:
+                        print(f"path does not exist: {rel}", file=sys.stderr)
+                        return 1
+
+                new_tree = g_idx("write-tree").stdout.strip()
+                if has_head and new_tree == head_tree:
+                    commit_sha = head_sha
+                    committed_new = False
+                else:
+                    # Run pre-commit page & secret checks against the isolated temp index before moving HEAD
+                    where = [*PAGE_DIRS, *ROOT_DOCS]
+                    now_blobs = _blobs_from_listing(
+                        wiki, subprocess.run(["git", "-C", str(wiki), "ls-files", "-s", "-z", "--", *where],
+                                             capture_output=True, env=env).stdout)
+                    s = load_settings(wiki)
+                    if "SCHEMA.md" in now_blobs and has_head:
+                        required = parse_fm(split_frontmatter(now_blobs["SCHEMA.md"])[0]).get("required") or DEFAULTS["required"]
+                        found = page_problems(now_blobs, required)
+                        before = set(page_problems(_blobs_from_listing(
+                            wiki, subprocess.run(["git", "-C", str(wiki), "ls-tree", "-r", "-z", "HEAD", "--", *where],
+                                                 capture_output=True).stdout), required))
+                        added_problems = [x for x in found if x not in before]
+                        if added_problems:
+                            for tag, page_rel, detail in added_problems:
+                                print(f"[{tag}] " + PROBLEM_TEXT[tag].format(page_rel, detail), file=sys.stderr)
+                            print(f"\nRejected: this commit would leave {len(added_problems)} problem(s).",
+                                  file=sys.stderr)
+                            return 1
+                    secrets_warn = str(s.get("secrets_policy", "block")).strip().lower() == "warn"
+                    exempt = tuple(str(x).rstrip("/") + "/" if not str(x).endswith(".md") else str(x)
+                                   for x in s.get("leak_exempt_paths", []))
+                    leaks = 0
+                    for rel, entry in staged_entries.items():
+                        if entry is None or not rel.lower().endswith(tuple(TEXT_EXT)):
+                            continue
+                        if exempt and (rel.startswith(exempt) or rel in exempt):
+                            continue
+                        txt = subprocess.run(["git", "-C", str(wiki), "cat-file", "blob", entry[1]],
+                                             capture_output=True).stdout.decode("utf-8", "replace")
+                        for label, prefix in scan_text(txt, s.get("leak_patterns", [])):
+                            if secrets_warn:
+                                print(f"[secret] {rel} looks like {label}: {prefix}… (allowed: secrets_policy: warn)")
+                            else:
+                                print(f"[LEAK] {rel} looks like {label}: {prefix}…", file=sys.stderr)
+                                leaks += 1
+                    if leaks:
+                        print("\nRejected: plaintext secrets found.", file=sys.stderr)
+                        return 1
+
+                    parents = ["-p", head_sha] if has_head else []
+                    ct = _git("-C", str(wiki), "commit-tree", new_tree, *parents, "-m", args.message)
+                    if ct.returncode != 0:
+                        print(ct.stderr.strip(), file=sys.stderr)
+                        return 1
+                    commit_sha = ct.stdout.strip()
+                    ur = _git("-C", str(wiki), "update-ref", "-m",
+                              f"commit: {args.message.splitlines()[0][:72]}",
+                              "HEAD", commit_sha, *([head_sha] if has_head else []))
+                    if ur.returncode != 0:
+                        print(ur.stderr.strip(), file=sys.stderr)
+                        return 1
+                    for rel, entry in staged_entries.items():
+                        if entry is None:
+                            _git("-C", str(wiki), "update-index", "--force-remove", "--", rel)
+                        else:
+                            _git("-C", str(wiki), "update-index", "--add", "--cacheinfo",
+                                 f"{entry[0]},{entry[1]},{rel}")
+                    committed_new = True
+
+            s = load_settings(wiki)
+            should_push = args.push or (not args.no_push and str(s.get("sync_mode", "")).strip().lower() == "auto")
+            if not should_push:
+                print(f"committed {commit_sha[:8]} ({len(rels)} path(s))" if committed_new
+                      else "nothing to commit for named paths")
+                return 0
+
+            remote = str(s.get("sync_remote") or "").strip()
+            branch = str(s.get("sync_branch") or "").strip()
+            if not remote or not branch:
+                up = _git("-C", str(wiki), "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+                if up.returncode == 0 and "/" in up.stdout.strip():
+                    r_up, b_up = up.stdout.strip().split("/", 1)
+                    remote = remote or r_up
+                    branch = branch or b_up
+            if not remote and _git("-C", str(wiki), "remote", "get-url", "origin").returncode == 0:
+                remote = "origin"
+            if not branch:
+                branch = _git("-C", str(wiki), "branch", "--show-current").stdout.strip()
+            if not remote or not branch or _git("-C", str(wiki), "remote", "get-url", remote).returncode != 0:
+                if args.push:
+                    print(f"committed {commit_sha[:8]} locally; no remote/branch configured to push", file=sys.stderr)
+                    return 1
+                print(f"committed {commit_sha[:8]} ({len(rels)} path(s), local only)")
+                return 0
+
+            push_r = _git("-C", str(wiki), "push", remote, f"{commit_sha}:refs/heads/{branch}")
+            if push_r.returncode == 0:
+                print(f"committed {commit_sha[:8]} and pushed to {remote}/{branch}")
+                return 0
+
+            cur_sha = commit_sha
+            for _ in range(4):
+                fetch_r = _git("-C", str(wiki), "fetch", remote, f"refs/heads/{branch}")
+                if fetch_r.returncode != 0:
+                    print(f"committed {commit_sha[:8]} locally; fetch from {remote}/{branch} failed: "
+                          f"{fetch_r.stderr.strip()}", file=sys.stderr)
+                    return 1
+                remote_sha = _git("-C", str(wiki), "rev-parse", "FETCH_HEAD").stdout.strip()
+                if _git("-C", str(wiki), "merge-base", "--is-ancestor", cur_sha, remote_sha).returncode == 0:
+                    notes = _apply_incoming_files(wiki, cur_sha, remote_sha)
+                    _git("-C", str(wiki), "update-ref", "-m", "commit: fast-forward to remote", "HEAD", remote_sha, cur_sha)
+                    print(f"already on {remote}/{branch} ({remote_sha[:8]})"
+                          + (f"; {'; '.join(notes)}" if notes else ""))
+                    return 0
+                if _git("-C", str(wiki), "merge-base", "--is-ancestor", remote_sha, cur_sha).returncode == 0:
+                    pr = _git("-C", str(wiki), "push", remote, f"{cur_sha}:refs/heads/{branch}")
+                    if pr.returncode == 0:
+                        print(f"committed {cur_sha[:8]} and pushed to {remote}/{branch}")
+                        return 0
+                    continue
+                ok, tree_or_err = _merge_trees_in_memory(wiki, remote_sha, cur_sha)
+                if not ok:
+                    print(f"committed {commit_sha[:8]} locally; push conflicted in memory with {remote}/{branch} "
+                          f"(working tree untouched):\n{tree_or_err}", file=sys.stderr)
+                    return 1
+                mc = _git("-C", str(wiki), "commit-tree", tree_or_err, "-p", remote_sha, "-p", cur_sha,
+                          "-m", f"Merge {remote}/{branch}")
+                if mc.returncode != 0:
+                    print(mc.stderr.strip(), file=sys.stderr)
+                    return 1
+                merge_sha = mc.stdout.strip()
+                pr = _git("-C", str(wiki), "push", remote, f"{merge_sha}:refs/heads/{branch}")
+                if pr.returncode == 0:
+                    _git("-C", str(wiki), "update-ref", f"refs/remotes/{remote}/{branch}", merge_sha)
+                    notes = _apply_incoming_files(wiki, cur_sha, merge_sha)
+                    _git("-C", str(wiki), "update-ref", "-m", "commit: in-memory remote merge",
+                         "HEAD", merge_sha, cur_sha)
+                    print(f"committed {commit_sha[:8]} and pushed {merge_sha[:8]} to {remote}/{branch} "
+                          f"(merged remote {remote_sha[:8]} in memory)"
+                          + (f"; {'; '.join(notes)}" if notes else ""))
+                    return 0
+            print(f"committed {commit_sha[:8]} locally; remote {remote}/{branch} kept moving after 4 merge attempts",
+                  file=sys.stderr)
+            return 1
+    except TimeoutError as e:
+        print(str(e), file=sys.stderr)
+        return 3
 
 
 def main() -> int:
@@ -2696,7 +3399,24 @@ def main() -> int:
     p.add_argument("--summary", help="one sentence for index.md")
     p.add_argument("--log", help="title of the log.md entry (what was recorded and from where); "
                                  "default: the page path. Do not add a second entry for the same change")
+    p.add_argument("--alias", action="append", help="alternate name / nickname / homophone for search & dedupe; repeatable")
+    p.add_argument("--trust", choices=TRUST_TIERS, help="source trust tier: owner, curated, or external")
+    p.add_argument("--based-on", dest="based_on", action="append",
+                   help="source page stem this page's conclusion depends on (records evidence watermark); repeatable")
     p.set_defaults(func=cmd_new)
+
+    p = sub.add_parser("commit", help="commit only named paths under a lock and push with in-memory remote merge")
+    p.add_argument("-m", "--message", required=True, help="commit message (old -> new values and source)")
+    p.add_argument("paths", nargs="+", help="explicit wiki-relative file paths to commit (never '.' or folders)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--push", action="store_true", help="push after committing (merges remote commits in memory)")
+    g.add_argument("--no-push", action="store_true", help="keep the commit local even in sync_mode: auto")
+    p.set_defaults(func=cmd_commit)
+
+    p = sub.add_parser("pin", help="refresh `based_on_sha` evidence watermarks on a derived page after re-verifying")
+    p.add_argument("page", help="page path or stem (e.g. queries/pricing-faq.md)")
+    p.add_argument("--based-on", dest="based_on", action="append", help="additional source page stem to pin; repeatable")
+    p.set_defaults(func=cmd_pin)
 
     p = sub.add_parser("search", help="find pages by keyword, best first (originals in raw/ with --raw)")
     p.add_argument("wording", nargs="+", help="what to look for; quote each wording and give several: the "

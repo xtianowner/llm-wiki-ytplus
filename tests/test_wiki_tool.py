@@ -1033,6 +1033,159 @@ class WikiToolTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("session or temporary folder", out)
 
+    # --- 0.1.27: surgical multi-session commit + in-memory remote merge, aliases/dedupe, trust, watermarks ---
+
+    def test_aliases_search_and_dedupe_check(self):
+        self.declare_vps()
+        rc, out = run(self.wiki, "new", "entity", "hk01", "--subtype", "vps", "--title", "香港一号",
+                      "--alias", "港机", "--alias", "C++", "--summary", "主力机")
+        self.assertEqual(rc, 0, out)
+        set_fields(self.wiki / "entities" / "vps" / "hk01.md",
+                   ip="203.0.113.10", secret_ref="env:HK01", phone="138****1234")
+        # Noise pages mentioning 港机 in body should rank behind the entity card that owns the alias
+        for i in range(6):
+            rc, _ = run(self.wiki, "new", "concept", f"note-{i}", "--title", f"笔记 {i}", "--summary", "s")
+            self.assertEqual(rc, 0)
+            p = self.wiki / "concepts" / f"note-{i}.md"
+            p.write_text(p.read_text(encoding="utf-8") + "\n顺便提一句港机。\n", encoding="utf-8")
+        rc, out = run(self.wiki, "search", "港机", "hk")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.startswith("1. entities/vps/hk01.md:"), out)
+        self.assertIn("(aliases: 港机, C++)", out)
+        # Punctuation alias C++ also hits #1 directly
+        rc, out = run(self.wiki, "search", "C++", "节点")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.startswith("1. entities/vps/hk01.md:"), out)
+
+        # Duplicate alias across two cards flags [dedupe], until marked distinct
+        rc, out = run(self.wiki, "new", "entity", "hk02", "--subtype", "vps", "--title", "香港二号",
+                      "--alias", "港机", "--summary", "备用机")
+        self.assertEqual(rc, 0, out)
+        p2 = self.wiki / "entities" / "vps" / "hk02.md"
+        set_fields(p2, ip="203.0.113.11", secret_ref="env:HK02", phone="138****5678")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[dedupe] entities/vps/hk01.md and entities/vps/hk02.md", out)
+        p2.write_text(p2.read_text(encoding="utf-8").replace("---\n", "---\ndistinct_from: [hk01]\n", 1),
+                      encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertNotIn("[dedupe]", out)
+
+    def test_trust_tiers_search_and_boundary_check(self):
+        rc, out = run(self.wiki, "new", "source", "rumor-post", "--title", "外部传言文章",
+                      "--trust", "external", "--summary", "网贴")
+        self.assertEqual(rc, 0, out)
+        sp = self.wiki / "sources" / "rumor-post.md"
+        sp.write_text(sp.read_text(encoding="utf-8") + "\n听说某平台免费无限量。\n", encoding="utf-8")
+        rc, out = run(self.wiki, "search", "免费无限量", "外部传言")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[trust: external]", out)
+        self.assertNotIn("[trust]", run(self.wiki, "check")[1])   # sources/ may hold external claims
+
+        # Settled concept page marked external without contested: true triggers [trust]
+        rc, out = run(self.wiki, "new", "concept", "unverified-rule", "--title", "未核实结论",
+                      "--trust", "external", "--summary", "s")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[trust] concepts/unverified-rule.md", run(self.wiki, "check")[1])
+        cp = self.wiki / "concepts" / "unverified-rule.md"
+        cp.write_text(cp.read_text(encoding="utf-8").replace("---\n", "---\ncontested: true\n", 1), encoding="utf-8")
+        self.assertNotIn("[trust] concepts/unverified-rule.md", run(self.wiki, "check")[1])
+
+        # Owner-trust answer resting on an external source triggers [trust]
+        rc, out = run(self.wiki, "new", "query", "q-from-rumor", "--title", "能否免费用",
+                      "--trust", "owner", "--based-on", "rumor-post", "--summary", "s")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("claims `trust: owner` while based on external source `rumor-post`",
+                      run(self.wiki, "check")[1])
+
+    def test_based_on_evidence_watermark_and_pin(self):
+        rc, out = run(self.wiki, "new", "concept", "pricing", "--title", "收费标准", "--summary", "现行价")
+        self.assertEqual(rc, 0, out)
+        pricing = self.wiki / "concepts" / "pricing.md"
+        pricing.write_text(pricing.read_text(encoding="utf-8") + "\n年费 1380 元。\n", encoding="utf-8")
+        rc, out = run(self.wiki, "new", "query", "faq-price", "--title", "社群多少钱",
+                      "--based-on", "pricing", "--summary", "报价问答")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("[stale]", run(self.wiki, "check")[1])
+
+        # Same-day edit to pricing.md immediately marks faq-price.md stale at zero LLM cost
+        pricing.write_text(pricing.read_text(encoding="utf-8").replace("1380 元", "2580 元"), encoding="utf-8")
+        rc, out = run(self.wiki, "check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[stale] queries/faq-price.md is stale: `pricing` changed since watermark", out)
+
+        # Re-pinning after updating the FAQ clears [stale]
+        rc, out = run(self.wiki, "pin", "queries/faq-price.md")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("[stale]", run(self.wiki, "check")[1])
+
+    def test_commit_surgical_multi_session_and_in_memory_remote_merge(self):
+        bare = Path(self.tmp.name) / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], env=GIT_ENV, check=True)
+        git(self.wiki, "add", ".")
+        self.assertEqual(git(self.wiki, "commit", "-qm", "initial").returncode, 0)
+        branch = git(self.wiki, "branch", "--show-current").stdout.strip() or "master"
+        self.assertEqual(git(self.wiki, "remote", "add", "origin", str(bare)).returncode, 0)
+        self.assertEqual(git(self.wiki, "push", "-qu", "origin", branch).returncode, 0)
+
+        # Peer clone pushes a concurrent commit touching index.md, log.md, and a new page
+        peer = Path(self.tmp.name) / "peer"
+        subprocess.run(["git", "clone", "-q", str(bare), str(peer)], env=GIT_ENV, check=True)
+        rc, out = run(peer, "new", "concept", "peer-page", "--title", "远端新页", "--summary", "同伴写的")
+        self.assertEqual(rc, 0, out)
+        git(peer, "add", "concepts/peer-page.md", "index.md", "log.md")
+        self.assertEqual(git(peer, "commit", "-qm", "peer edit").returncode, 0)
+        self.assertEqual(git(peer, "push", "-q", "origin", branch).returncode, 0)
+
+        # Meanwhile on self.wiki, Session B leaves dirty work (including an uncommitted line in index.md!)
+        prefs = self.wiki / "concepts" / "我的做事习惯.md"
+        prefs.write_text(prefs.read_text(encoding="utf-8") + "- Session B 正在改的一行\n", encoding="utf-8")
+        (self.wiki / "queries" / "draft-b.md").write_text(
+            "---\ntitle: B草稿\ntype: query\ncreated: 2026-12-27\nupdated: 2026-12-27\n---\n# B\n", encoding="utf-8")
+        idx = self.wiki / "index.md"
+        idx.write_text(idx.read_text(encoding="utf-8").replace(
+            "## 问答 <!-- section: queries -->\n",
+            "## 问答 <!-- section: queries -->\n- [[draft-b]] — B 还没写完的页\n", 1), encoding="utf-8")
+
+        # Session A creates its own page and commits+pushes ONLY its files
+        rc, out = run(self.wiki, "new", "comparison", "comp-a", "--title", "A对比", "--summary", "A 写完的")
+        self.assertEqual(rc, 0, out)
+        # Refuses '.' or broken links without touching HEAD
+        self.assertEqual(run(self.wiki, "commit", "-m", "bad", ".")[0], 2)
+        comp_a = self.wiki / "comparisons" / "comp-a.md"
+        comp_a.write_text(comp_a.read_text(encoding="utf-8") + "\n断链 [[missing-page]]\n", encoding="utf-8")
+        rc, out = run(self.wiki, "commit", "-m", "broken", "comparisons/comp-a.md", "index.md", "log.md")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("[[missing-page]] does not exist", out)
+
+        # Fix broken link, commit & push with in-memory remote merge
+        comp_a.write_text(comp_a.read_text(encoding="utf-8").replace("[[missing-page]]", "正常内容"), encoding="utf-8")
+        rc, out = run(self.wiki, "commit", "-m", "add comp-a", "--push",
+                      "comparisons/comp-a.md", "index.md", "log.md")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("merged remote", out)
+
+        # Verify remote has both comp-a and peer-page, and NEVER received Session B's draft-b or dirty prefs
+        verify = Path(self.tmp.name) / "verify"
+        subprocess.run(["git", "clone", "-q", str(bare), str(verify)], env=GIT_ENV, check=True)
+        self.assertTrue((verify / "comparisons" / "comp-a.md").is_file())
+        self.assertTrue((verify / "concepts" / "peer-page.md").is_file())
+        self.assertFalse((verify / "queries" / "draft-b.md").exists())
+        remote_idx = (verify / "index.md").read_text(encoding="utf-8")
+        self.assertIn("[[comp-a]]", remote_idx)
+        self.assertIn("[[peer-page]]", remote_idx)
+        self.assertNotIn("draft-b", remote_idx)
+        self.assertNotIn("Session B 正在改的一行",
+                         (verify / "concepts" / "我的做事习惯.md").read_text(encoding="utf-8"))
+
+        # Verify Session B's dirty local work and its index.md line are still intact on self.wiki!
+        self.assertTrue((self.wiki / "queries" / "draft-b.md").is_file())
+        self.assertIn("Session B 正在改的一行", prefs.read_text(encoding="utf-8"))
+        local_idx = idx.read_text(encoding="utf-8")
+        self.assertIn("[[draft-b]]", local_idx)
+        self.assertIn("[[peer-page]]", local_idx)
+        self.assertIn("[[comp-a]]", local_idx)
+
 
 if __name__ == "__main__":
     unittest.main()
