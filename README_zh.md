@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="assets/xtian.jpg" alt="XTian" width="96">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/xtian-wiki-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/xtian-wiki-light.png">
+  <img src="assets/xtian-wiki-light.png" alt="XTian" width="112">
+</picture>
 
 # llm-wiki-ytplus
 
